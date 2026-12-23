@@ -1,0 +1,136 @@
+#include "mod/UncraftingTable.h"
+
+#include "uncrafting/Common.h"
+#include "uncrafting/Screen.h"
+
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/input/KeyInputEvent.h"
+#include "ll/api/event/input/MouseInputEvent.h"
+#include "ll/api/event/player/PlayerDisconnectEvent.h"
+#include "ll/api/event/player/PlayerInteractBlockEvent.h"
+#include "ll/api/event/render/UIRenderEvent.h"
+#include "ll/api/event/world/ServerLevelTickEvent.h"
+#include "ll/api/mod/RegisterHelper.h"
+#include "ll/api/service/Bedrock.h"
+#include "ll/api/service/TargetedBedrock.h"
+
+#include "mc/client/game/ClientInstance.h"
+#include "mc/client/gui/GuiData.h"
+#include "mc/deps/input/MouseAction.h"
+#include "mc/world/actor/player/Player.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/dimension/Dimension.h"
+
+#include <windows.h>
+
+#pragma comment(lib, "user32")
+
+namespace uncrafting {
+
+UncraftingTable& UncraftingTable::getInstance() {
+    static UncraftingTable instance;
+    return instance;
+}
+
+bool UncraftingTable::load() {
+    getSelf().getLogger().info("UncraftingTable (LeviLamina) loading...");
+    return true;
+}
+
+bool UncraftingTable::enable() {
+    auto& bus = ll::event::EventBus::getInstance();
+
+    // ---------------- every tick (server thread): execute queued UI actions ----------------
+    bus.emplaceListener<ll::event::world::ServerLevelTickEvent>([](ll::event::world::ServerLevelTickEvent&) {
+        screen::tick();
+    });
+
+    // ---------------- key input (client) ----------------
+    bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
+        if (!screen::isOpen()) {
+            return;
+        }
+        int  key  = static_cast<int>(event.keyCode());
+        bool down = event.isDown();
+        if (!down) {
+            return;
+        }
+        if (key == 0x1B) { // ESC：关闭拆解台界面（不打开游戏菜单）
+            event.cancel();
+            screen::requestClose();
+            return;
+        }
+        // 屏蔽移动：WASD / 空格 / 冲刺 / 潜行。
+        if (key == 87 || key == 65 || key == 83 || key == 68 || key == 32 || key == 0xA0 || key == 0xA1) {
+            event.cancel();
+        }
+    });
+
+    // ---------------- C++ UI render (client) ----------------
+    bus.emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& ev) {
+        screen::render(ev.uiRenderContext());
+    });
+
+    // ---------------- mouse input (client) ----------------
+    bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& ev) {
+        int action = static_cast<int>(ev.actionButtonId());
+        if (action == MouseAction::ActionMove) {
+            if (auto client = ll::service::getClientInstance()) {
+                float scale = client->getGuiData()->mInvGuiScale;
+                screen::setMousePos(static_cast<float>(ev.x()) * scale, static_cast<float>(ev.y()) * scale);
+            }
+            return;
+        }
+        if (action != MouseAction::ActionLeft) {
+            return;
+        }
+        if (!screen::isOpen()) {
+            return;
+        }
+        auto client = ll::service::getClientInstance();
+        if (!client) {
+            return;
+        }
+        float scale = client->getGuiData()->mInvGuiScale;
+        float x     = static_cast<float>(ev.x()) * scale;
+        float y     = static_cast<float>(ev.y()) * scale;
+        ev.cancel();
+        if (ev.buttonData() == MouseAction::DataDown) {
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            screen::onMouseDown(x, y, shift);
+        } else {
+            screen::onMouseUp(x, y);
+        }
+    });
+
+    // ---------------- disconnect: close the UI ----------------
+    bus.emplaceListener<ll::event::player::PlayerDisconnectEvent>([](ll::event::player::PlayerDisconnectEvent& event) {
+        screen::closeFor(event.self());
+    });
+
+    // ---------------- interact block (right-click block) ----------------
+    bus.emplaceListener<ll::event::player::PlayerInteractBlockEvent>(
+        [](ll::event::player::PlayerInteractBlockEvent& event) {
+            Player& player = event.self();
+            auto&   src    = player.getDimension().getBlockSourceFromMainChunkSource();
+            auto const& blk = src.getBlock(event.blockPos());
+            if (blk.getTypeName() == kTableBlock) {
+                event.cancel();
+                screen::open(player);
+            }
+        }
+    );
+
+    getSelf().getLogger().info("UncraftingTable enabled.");
+    return true;
+}
+
+bool UncraftingTable::disable() {
+    screen::closeAll();
+    getSelf().getLogger().info("UncraftingTable disabled.");
+    return true;
+}
+
+} // namespace uncrafting
+
+LL_REGISTER_MOD(uncrafting::UncraftingTable, uncrafting::UncraftingTable::getInstance());

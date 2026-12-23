@@ -1,0 +1,25 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": {
+      "identifier": "uncrafting_table:uncrafting_table_block",
+      "menu_category": { "category": "none", "is_hidden_in_commands": true }
+    },
+    "components": {
+      "minecraft:display_name": "tile.uncrafting_table:uncrafting_table.name",
+      "minecraft:geometry": "minecraft:geometry.full_block",
+      "minecraft:material_instances": {
+        "*": { "texture": "crafting_table_side", "render_method": "opaque" },
+        "up": { "texture": "uncrafting_table_top", "render_method": "opaque" },
+        "down": { "texture": "crafting_table_top", "render_method": "opaque" },
+        "north": { "texture": "crafting_table_front", "render_method": "opaque" }
+      },
+      "minecraft:collision_box": { "origin": [-8, 0, -8], "size": [16, 16, 16] },
+      "minecraft:selection_box": { "origin": [-8, 0, -8], "size": [16, 16, 16] },
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 1.5 },
+      "minecraft:destructible_by_explosion": { "explosion_resistance": 5 },
+      "minecraft:map_color": "#A05E3A",
+      "minecraft:loot": "loot_tables/blocks/uncrafting_table.json"
+    }
+  }
+}

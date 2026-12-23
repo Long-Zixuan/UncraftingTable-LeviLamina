@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/Long-Zixuan/UncraftingTable-LeviLamina"
+version = "1.0.0"
+
+[info]
+name = "ProjectEL"
+description = "ProjectE for Bedrock Edition (LeviLamina)."
+tags = ["UncraftingTable", "storage", "client"]
+logo = "https://raw.githubusercontent.com/Long-Zixuan/UncraftingTable-LeviLamina/main/icon.png"
+
+# 客户端模组：由 LeviLauncher 装到实例的 mods/ 目录
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.*"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/UncraftingTable-client-windows-x64.zip"]
+place = [{ src = "projecte/", dest = "mods/projecte/" }]

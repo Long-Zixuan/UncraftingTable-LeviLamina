@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Uncrafting Table Behavior Pack",
+    "description": "拆解台方块、物品与合成配方（LeviLamina 模组）。",
+    "uuid": "4c2f7a1e-9b4d-4c3a-8e5f-6a7b8c9d0e1f",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 60]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "7a3b5c6d-8e9f-4a1b-9c2d-3e4f5a6b7c8d",
+      "version": [1, 0, 0]
+    }
+  ]
+}

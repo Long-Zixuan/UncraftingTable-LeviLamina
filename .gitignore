@@ -1,0 +1,11 @@
+# xmake
+.xmake/
+build/
+bin/
+dist/
+*.pdb
+
+# IDE
+.vs/
+.vscode/
+.idea/
