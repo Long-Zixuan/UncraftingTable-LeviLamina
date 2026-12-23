@@ -145,10 +145,19 @@ bool UncraftingTable::enable() {
             Player& player = event.self();
             auto&   src    = player.getDimension().getBlockSourceFromMainChunkSource();
             auto const& blk = src.getBlock(event.blockPos());
-            if (blk.getTypeName() == kTableBlock) {
-                event.cancel();
-                screen::open(player);
+            if (blk.getTypeName() != kTableBlock) {
+                return;
             }
+            // 潜行右键：不打开拆解台 UI（不拦截事件，交给原版正常处理，例如手持方块时放置）。
+            if (player.isSneaking()) {
+                return;
+            }
+            // UI 已经开着：不重复 open（open() 会清空输入槽，重入会丢物品）。
+            if (screen::isOpen()) {
+                return;
+            }
+            event.cancel();
+            screen::open(player);
         }
     );
 
