@@ -6,3 +6,5 @@
 
 
 你可以在拆解台里面拆解物品
+![](./screenshot/img1.png)
+![](./screenshot/img2.png)

@@ -5,3 +5,5 @@
 **English** | [中文](README_zh.md) 
 
 You can uncraft items in the crafting table.
+![](./screenshot/img1.png)
+![](./screenshot/img2.png)
