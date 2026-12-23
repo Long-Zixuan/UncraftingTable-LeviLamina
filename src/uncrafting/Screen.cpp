@@ -255,7 +255,11 @@ void render(MinecraftUIRenderContext& ctx) {
         if (!isOpen()) {
             if (g.wantGrabMouse) {
                 if (auto cl = ll::service::getClientInstance()) {
-                    cl->grabMouse();
+                    // 仅当回到游戏画面（没有其它系统 UI）时才重新抓鼠；
+                    // 若此时正开着背包/容器等系统 UI，则保持释放，交给系统 UI 管理鼠标。
+                    if (cl->isInWorldAndNotShowingAnyMenuScreens() && !cl->getMouseGrabbed()) {
+                        cl->grabMouse();
+                    }
                 }
                 g.wantGrabMouse = false;
             }
