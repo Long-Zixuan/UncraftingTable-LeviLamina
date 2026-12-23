@@ -3,8 +3,8 @@ id = "github.com/Long-Zixuan/UncraftingTable-LeviLamina"
 version = "1.0.0"
 
 [info]
-name = "ProjectEL"
-description = "ProjectE for Bedrock Edition (LeviLamina)."
+name = "Uncrafting Table"
+description = "Uncrafting Table for Bedrock Edition (LeviLamina)."
 tags = ["UncraftingTable", "storage", "client"]
 logo = "https://raw.githubusercontent.com/Long-Zixuan/UncraftingTable-LeviLamina/main/icon.png"
 
