@@ -15,8 +15,10 @@
 
 #include "mc/client/game/ClientInstance.h"
 #include "mc/client/gui/GuiData.h"
+#include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/screen/MinecraftUIRenderContext.h"
 #include "mc/deps/input/RectangleArea.h"
+#include "mc/entity/components/ClientInputLockComponent.h"
 #include "mc/world/actor/player/Inventory.h"
 #include "mc/world/actor/player/Player.h"
 #include "mc/world/item/ItemStack.h"
@@ -58,6 +60,38 @@ std::string trf(std::string_view key, int a, int b, int c, int d) {
     return s;
 }
 
+/// 锁定/解锁本地玩家的游戏内输入（UI 打开时禁用移动/视角，等同原版开物品栏）。
+/// 直接操作 ClientInputLockComponent 位集（setLockCategory / setInGameInputEnabled 未导出）。
+void setPlayerInputLock(bool locked) {
+    auto client = ll::service::getClientInstance();
+    if (client == nullptr) return;
+    auto* lp = client->getLocalPlayer();
+    if (lp == nullptr) return;
+    auto lock = lp->getEntityContext().tryGetComponent<ClientInputLockComponent>();
+    if (!lock) return;
+    auto& locks = lock->mClientInputLocks.get();
+    auto& cats  = lock->mActiveCategories.get();
+    auto  setType = [&](ClientInputLockType t) { locks.mContainer.set(static_cast<size_t>(t), locked); };
+    auto  setCat  = [&](ClientInputLockCategory c) { cats.mContainer.set(static_cast<size_t>(c), locked); };
+    setType(ClientInputLockType::Move);
+    setType(ClientInputLockType::Jump);
+    setType(ClientInputLockType::Sneak);
+    setType(ClientInputLockType::MoveLeft);
+    setType(ClientInputLockType::MoveRight);
+    setType(ClientInputLockType::MoveForward);
+    setType(ClientInputLockType::MoveBackward);
+    setType(ClientInputLockType::FreeLook);
+    setCat(ClientInputLockCategory::Movement);
+    setCat(ClientInputLockCategory::LateralMovement);
+    setCat(ClientInputLockCategory::Jump);
+    setCat(ClientInputLockCategory::Sneak);
+    setCat(ClientInputLockCategory::Camera);
+    setCat(ClientInputLockCategory::MoveForward);
+    setCat(ClientInputLockCategory::MoveBackward);
+    setCat(ClientInputLockCategory::MoveLeft);
+    setCat(ClientInputLockCategory::MoveRight);
+}
+
 // 文字颜色 #4c4c4c。
 inline mce::Color kTextColor() { return c(0.298f, 0.298f, 0.298f, 1.f); }
 /// 数量文字用白色。
@@ -86,8 +120,6 @@ struct State {
     Rect prevRect;
     Rect nextRect;
     Rect invRects[kPlayerInventorySlots];
-
-    bool wantGrabMouse = false;
 };
 
 std::mutex gMutex;
@@ -206,11 +238,10 @@ void doTakeOutput(int slot) {
 void doClose() {
     returnInputToInventory();
     if (g.player != nullptr) g.player->refreshInventory();
-    g.open       = false;
-    g.player     = nullptr;
+    g.open   = false;
+    g.player = nullptr;
     g.recipes.clear();
-    g.page       = 0;
-    g.wantGrabMouse = true;
+    g.page   = 0;
 }
 
 } // namespace
@@ -223,20 +254,24 @@ void open(Player& player) {
     g.inputCount = 0;
     g.recipes.clear();
     g.page       = 0;
-    g.wantGrabMouse = false;
     rebuildSnapshot();
 }
 
 void close() {
     std::lock_guard lock{gMutex};
-    if (!isOpen()) {
-        g.wantGrabMouse = true;
-        return;
-    }
+    if (!isOpen()) return;
     doClose();
 }
 
 void requestClose() {
+    {
+        std::lock_guard lock{gMutex};
+        // 立即关闭（渲染线程）：让鼠标抓取/输入锁立刻释放，不等服务端 tick。
+        if (g.open) {
+            g.open = false;
+        }
+    }
+    // 服务端 tick 归还输入槽物品并清理状态。
     queueAction({Action::Type::Close, -1});
 }
 
@@ -252,23 +287,33 @@ void setMousePos(float x, float y) {
 void render(MinecraftUIRenderContext& ctx) {
     {
         std::lock_guard lock{gMutex};
-        if (!isOpen()) {
-            if (g.wantGrabMouse) {
+        bool const open = isOpen();
+
+        // 打开/关闭切换时：管理鼠标抓取 + 玩家输入锁。
+        static bool sLastOpen = false;
+        if (open != sLastOpen) {
+            sLastOpen = open;
+            if (open) {
                 if (auto cl = ll::service::getClientInstance()) {
-                    // 仅当回到游戏画面（没有其它系统 UI）时才重新抓鼠；
-                    // 若此时正开着背包/容器等系统 UI，则保持释放，交给系统 UI 管理鼠标。
+                    if (cl->getMouseGrabbed()) cl->releaseMouse();
+                }
+                setPlayerInputLock(true);
+            } else {
+                if (auto cl = ll::service::getClientInstance()) {
+                    // 仅当回到游戏画面（没有其它系统 UI）时才重新抓鼠。
                     if (cl->isInWorldAndNotShowingAnyMenuScreens() && !cl->getMouseGrabbed()) {
                         cl->grabMouse();
                     }
                 }
-                g.wantGrabMouse = false;
+                setPlayerInputLock(false);
             }
-            return;
+        } else if (open) {
+            if (auto cl = ll::service::getClientInstance()) {
+                if (cl->getMouseGrabbed()) cl->releaseMouse();
+            }
         }
-        g.wantGrabMouse = false;
-        if (auto cl = ll::service::getClientInstance()) {
-            cl->releaseMouse();
-        }
+
+        if (!open) return;
     }
 
     std::lock_guard lock{gMutex};
