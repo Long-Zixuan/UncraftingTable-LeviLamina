@@ -59,6 +59,8 @@ std::string trf(std::string_view key, int a, int b, int c, int d) {
 
 // 文字颜色 #4c4c4c。
 inline mce::Color kTextColor() { return c(0.298f, 0.298f, 0.298f, 1.f); }
+/// 数量文字用白色。
+inline mce::Color kCountColor() { return c(1.f, 1.f, 1.f, 1.f); }
 
 struct State {
     bool   open   = false;
@@ -272,7 +274,7 @@ void render(MinecraftUIRenderContext& ctx) {
     float sh = sz->y;
 
     // ---- 背景贴图 175x164，整体居中缩放 ----
-    float const s  = std::clamp(std::min(sw / 220.f, sh / 200.f), 0.5f, 2.5f);
+    float const s  = std::clamp(std::min(sw / 260.f, sh / 240.f), 0.5f, 2.5f);
     float const bw = 175.f * s;
     float const bh = 164.f * s;
     float const bx = (sw - bw) / 2.f;
@@ -358,7 +360,7 @@ void render(MinecraftUIRenderContext& ctx) {
 
     // ---- 数量文字 ----
     if (!g.inputType.empty() && g.inputCount > 1) {
-        drawText(ctx, std::to_string(g.inputCount), g.inputRect.x + g.inputRect.w - 8.f * s, g.inputRect.y + g.inputRect.h - 11.f * s, 0.6f * s, kTextColor());
+        drawText(ctx, std::to_string(g.inputCount), g.inputRect.x + g.inputRect.w - 10.f * s, g.inputRect.y + g.inputRect.h - 9.f * s, 0.8f * s, kCountColor());
     }
     if (g.page >= 0 && g.page < static_cast<int>(g.recipes.size())) {
         auto const& rec = g.recipes[static_cast<std::size_t>(g.page)];
@@ -366,13 +368,13 @@ void render(MinecraftUIRenderContext& ctx) {
             auto const& ing = rec.grid[static_cast<std::size_t>(i)];
             if (ing.typeName.empty() || ing.count <= 1) continue;
             Rect const& r = g.outputRects[i];
-            drawText(ctx, std::to_string(ing.count), r.x + r.w - 8.f * s, r.y + r.h - 11.f * s, 0.6f * s, kTextColor());
+            drawText(ctx, std::to_string(ing.count), r.x + r.w - 10.f * s, r.y + r.h - 9.f * s, 0.8f * s, kCountColor());
         }
     }
     for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
         if (g.invCounts[slot] <= 1) continue;
         Rect const& r = g.invRects[slot];
-        drawText(ctx, std::to_string(g.invCounts[slot]), r.x + r.w - 8.f * s, r.y + r.h - 11.f * s, 0.6f * s, kTextColor());
+        drawText(ctx, std::to_string(g.invCounts[slot]), r.x + r.w - 10.f * s, r.y + r.h - 9.f * s, 0.8f * s, kCountColor());
     }
 
     ctx.flushText(0.f, std::nullopt);
