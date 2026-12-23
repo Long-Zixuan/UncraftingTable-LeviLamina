@@ -11,6 +11,7 @@
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/event/world/ServerLevelTickEvent.h"
 #include "ll/api/i18n/I18n.h"
+#include "ll/api/memory/Hook.h"
 #include "ll/api/mod/RegisterHelper.h"
 #include "ll/api/service/Bedrock.h"
 #include "ll/api/service/TargetedBedrock.h"
@@ -28,6 +29,20 @@
 
 namespace uncrafting {
 
+// 拆解台界面打开期间：拦截 ClientInstance::grabMouse()，让鼠标保持「释放」状态（OS 鼠标自由）。
+LL_TYPE_INSTANCE_HOOK(
+    GrabMouseHook,
+    ll::memory::HookPriority::Normal,
+    ClientInstance,
+    &ClientInstance::$grabMouse,
+    void
+) {
+    if (screen::isOpen()) {
+        return;
+    }
+    origin();
+}
+
 UncraftingTable& UncraftingTable::getInstance() {
     static UncraftingTable instance;
     return instance;
@@ -44,6 +59,8 @@ bool UncraftingTable::load() {
 
 bool UncraftingTable::enable() {
     auto& bus = ll::event::EventBus::getInstance();
+
+    GrabMouseHook::hook();
 
     // ---------------- every tick (server thread): execute queued UI actions ----------------
     bus.emplaceListener<ll::event::world::ServerLevelTickEvent>([](ll::event::world::ServerLevelTickEvent&) {
@@ -131,6 +148,7 @@ bool UncraftingTable::enable() {
 }
 
 bool UncraftingTable::disable() {
+    GrabMouseHook::unhook();
     screen::closeAll();
     getSelf().getLogger().info("UncraftingTable disabled.");
     return true;
