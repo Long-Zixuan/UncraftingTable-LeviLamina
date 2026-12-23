@@ -33,19 +33,15 @@ RecipeMap const* recipesFor(Level& level, std::string_view tag) {
 }
 
 /// 把一格原料解析成具体物品 id（含命名空间）。
-/// - 具体物品：直接返回其完整 id（原版 `minecraft:*` 或其他模组的 `xxx:*`）。
+/// - 具体物品：返回其完整 id（原版 `minecraft:*` 或其他模组的 `xxx:*`）。
 /// - 物品标签（tag，如 minecraft:planks）：取标签里第一个具体物品。
+/// 一律通过 Item::getSerializedName() 取完整命名空间 id，避免 getRawNameId() 对第三方模组物品返回短名/空串导致缺失。
 /// 解析失败返回空字符串。
 std::string resolveIngredient(RecipeIngredient const& ing) {
-    std::string raw = ing.getRawNameId();
-    if (!raw.empty() && raw[0] != '#') {
-        return raw; // 具体物品
-    }
-    // 标签原料：遍历取第一个具体物品。
     std::string name;
     ing.forEachItemUntil([&name](Item const& item, short) {
         name = item.getSerializedName();
-        return false; // 取第一个后停止
+        return true; // forEachItemUntil：返回 true 表示停止（取第一个）
     });
     return name;
 }
