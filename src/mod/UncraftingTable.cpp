@@ -10,6 +10,7 @@
 #include "ll/api/event/player/PlayerInteractBlockEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "ll/api/event/world/ServerLevelTickEvent.h"
+#include "ll/api/i18n/I18n.h"
 #include "ll/api/mod/RegisterHelper.h"
 #include "ll/api/service/Bedrock.h"
 #include "ll/api/service/TargetedBedrock.h"
@@ -33,6 +34,10 @@ UncraftingTable& UncraftingTable::getInstance() {
 }
 
 bool UncraftingTable::load() {
+    if (auto result = ll::i18n::getInstance().load(getSelf().getLangDir()); !result) {
+        getSelf().getLogger().error("i18n load failed");
+        result.error().log(getSelf().getLogger());
+    }
     getSelf().getLogger().info("UncraftingTable (LeviLamina) loading...");
     return true;
 }

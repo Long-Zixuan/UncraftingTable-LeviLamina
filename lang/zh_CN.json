@@ -1,0 +1,7 @@
+{
+    "uncrafting.ui.title": "拆解台",
+    "uncrafting.ui.empty_hint": "把物品放入输入槽",
+    "uncrafting.ui.no_recipe": "该物品没有可拆解的配方",
+    "uncrafting.ui.need_more": "配方 {0}/{1} · 需要 {2} 个才能拆解（当前 {3} 个）",
+    "uncrafting.ui.can_uncraft": "配方 {0}/{1} · 可拆解 {2} 次"
+}

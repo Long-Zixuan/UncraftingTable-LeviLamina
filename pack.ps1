@@ -40,6 +40,15 @@ function Copy-Pack([string]$srcName, [string]$packRoot, [string]$packName) {
 Copy-Pack "behavior"  "behavior_packs" $ModName
 Copy-Pack "resources" "resource_packs" $ModName
 
+# lang/ (模组 i18n，LeviLamina 从 <mod_dir>/lang 加载)
+$LangDir = Join-Path $Root "lang"
+if (Test-Path -LiteralPath $LangDir) {
+    $DestLang = Join-Path $BinDir "lang"
+    if (Test-Path -LiteralPath $DestLang) { Remove-Item -LiteralPath $DestLang -Recurse -Force }
+    Copy-Item -LiteralPath $LangDir -Destination $DestLang -Recurse -Force
+    Write-Host "copied lang"
+}
+
 $StageDir = Join-Path $DistDir ".stage"
 $StageMod = Join-Path $StageDir $ModName
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }

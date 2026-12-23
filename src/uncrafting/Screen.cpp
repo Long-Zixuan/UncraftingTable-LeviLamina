@@ -1,5 +1,6 @@
 #include "uncrafting/Screen.h"
 
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "uncrafting/RecipeLookup.h"
 #include "uncrafting/UiRender.h"
 
+#include "ll/api/i18n/I18n.h"
 #include "ll/api/service/TargetedBedrock.h"
 
 #include "mc/client/game/ClientInstance.h"
@@ -29,6 +31,34 @@ using uncrafting::ui::queueItem;
 using uncrafting::ui::flushItems;
 
 namespace {
+
+// ---- i18n 帮助 ----
+std::string tr(std::string_view key) {
+    std::string_view v = ll::i18n::getInstance().get(key, ll::i18n::getDefaultLocaleCode());
+    return v.empty() ? std::string{key} : std::string{v};
+}
+
+std::string replaceAll(std::string s, std::string_view token, std::string_view value) {
+    size_t pos = 0;
+    while ((pos = s.find(token, pos)) != std::string::npos) {
+        s.replace(pos, token.size(), value);
+        pos += value.size();
+    }
+    return s;
+}
+
+/// 带 4 个 {0}~{3} 占位符的翻译。
+std::string trf(std::string_view key, int a, int b, int c, int d) {
+    std::string s = tr(key);
+    s = replaceAll(std::move(s), "{0}", std::to_string(a));
+    s = replaceAll(std::move(s), "{1}", std::to_string(b));
+    s = replaceAll(std::move(s), "{2}", std::to_string(c));
+    s = replaceAll(std::move(s), "{3}", std::to_string(d));
+    return s;
+}
+
+// 文字颜色 #4c4c4c。
+inline mce::Color kTextColor() { return c(0.298f, 0.298f, 0.298f, 1.f); }
 
 struct State {
     bool   open   = false;
@@ -241,129 +271,94 @@ void render(MinecraftUIRenderContext& ctx) {
     float sw = sz->x;
     float sh = sz->y;
 
-    // ---- 统一布局：槽位全部按 cell 网格对齐，整体居中 ----
-    float const cell   = 20.f;   // 槽位边长
-    float const gap    = 6.f;    // 元素间距
-    float const arrowW = 22.f;   // 原版箭头纹理宽
-    float const arrowH = 15.f;   // 原版箭头纹理高
+    // ---- 背景贴图 175x164，整体居中缩放 ----
+    float const s  = std::clamp(std::min(sw / 220.f, sh / 200.f), 0.5f, 2.5f);
+    float const bw = 175.f * s;
+    float const bh = 164.f * s;
+    float const bx = (sw - bw) / 2.f;
+    float const by = (sh - bh) / 2.f;
 
-    float const invW   = 9.f * cell;   // 背包最宽（180），决定整体宽度
-    float const topH   = 3.f * cell;   // 输入/输出顶部区域高度（60）
-    float const btnH   = 22.f;         // 翻页按钮高度
-    float const invH   = 4.f * cell;   // 背包 4 行（80）
-    float const totalH = topH + 14.f + btnH + 8.f + 14.f + 4.f + invH; // 202
-
-    float const ox = (sw - invW) / 2.f;   // 左缘（背包/整体对齐）
-    float const oy = (sh - totalH) / 2.f; // 顶缘
-
-    // 半透明遮罩
-    ctx.fillRectangle(RectangleArea{0.f, sw, 0.f, sh}, c(0.f, 0.f, 0.f, 0.75f), 0.75f);
+    // UI 周围半透明黑遮罩（能看到游戏画面）
+    ctx.fillRectangle(RectangleArea{0.f, sw, 0.f, sh}, c(0.f, 0.f, 0.f, 0.5f), 0.5f);
     ctx.flushImages(c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
 
-    // 灰色背景面板（灰底，和原版工作台一致）
-    ctx.fillRectangle(RectangleArea{ox - 24.f, ox + invW + 24.f, oy - 24.f, oy + totalH + 24.f}, c(0.45f, 0.45f, 0.45f, 0.95f), 0.95f);
-    ctx.flushImages(c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
+    // 背景图（原版工作台风格，槽位已在图里）
+    drawTexture(ctx, "textures/ui/uncrafting_table", {bx, by, bw, bh});
 
-    drawText(ctx, "拆解台", ox, oy - 16.f, 1.4f, c(1.f, 1.f, 1.f, 1.f));
-
-    // ---- 输入槽（左）+ 箭头 + 输出 3x3（右）----
-    g.inputRect = {ox, oy, cell, cell};
-    g.arrowRect = {ox + cell + gap, oy + cell / 2.f - arrowH / 2.f, arrowW, arrowH};
-    float const gx = ox + cell + gap + arrowW + gap;
-    float const gy = oy;
+    // ---- 槽位与背景图对齐 ----
+    // 输入槽：大槽 24x24，位于背景图 (31,30)
+    g.inputRect = {bx + 31.f * s, by + 30.f * s, 24.f * s, 24.f * s};
+    // 输出 3x3：16x16，位于背景图 (104,16)，间距 18
     for (int i = 0; i < kOutputSlots; ++i) {
         int col = i % 3;
         int row = i / 3;
-        g.outputRects[i] = {gx + static_cast<float>(col) * cell, gy + static_cast<float>(row) * cell, cell, cell};
+        g.outputRects[i] = {bx + (104.f + static_cast<float>(col) * 18.f) * s,
+                            by + (16.f + static_cast<float>(row) * 18.f) * s,
+                            16.f * s,
+                            16.f * s};
+    }
+    // 玩家背包 36 格：16x16，位于背景图 (8,83)，第 4 行（快捷栏）y=141
+    {
+        static constexpr float kRowY[4] = {83.f, 101.f, 119.f, 141.f};
+        for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
+            int col = slot % 9;
+            int row = slot / 9;
+            g.invRects[slot] = {bx + (8.f + static_cast<float>(col) * 18.f) * s,
+                                by + kRowY[row] * s,
+                                16.f * s,
+                                16.f * s};
+        }
     }
 
-    // 槽位底色（深灰，与输入/输出网格严格对齐）
-    ctx.fillRectangle(
-        RectangleArea{g.inputRect.x, g.inputRect.right(), g.inputRect.y, g.inputRect.bottom()},
-        c(0.20f, 0.20f, 0.20f, 0.95f),
-        0.95f
-    );
-    for (int i = 0; i < kOutputSlots; ++i) {
-        Rect const& r = g.outputRects[i];
-        ctx.fillRectangle(RectangleArea{r.x, r.right(), r.y, r.bottom()}, c(0.20f, 0.20f, 0.20f, 0.95f), 0.95f);
-    }
-    ctx.flushImages(c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
+    // ---- 标题 ----
+    drawText(ctx, tr("uncrafting.ui.title"), bx + 8.f * s, by + 4.f * s, 0.9f * s, kTextColor());
 
-    // 简单箭头（输入 → 输出）
-    drawText(ctx, ">", g.arrowRect.x + 6.f, g.arrowRect.y + 2.f, 1.2f, c(1.f, 1.f, 1.f, 1.f));
-
-    // 标签
-    drawText(ctx, "输入", ox, oy + topH + 4.f, 1.f, c(0.85f, 0.85f, 0.85f, 1.f));
-    drawText(ctx, "输出", gx, gy + topH + 4.f, 1.f, c(0.85f, 0.85f, 0.85f, 1.f));
-
-    // ---- 翻页按钮（位于输出网格下方）----
-    g.prevRect = {gx, oy + topH + 14.f, 26.f, btnH};
-    g.nextRect = {gx + 30.f, oy + topH + 14.f, 26.f, btnH};
+    // ---- 翻页按钮（背景图网格下方）----
+    g.prevRect = {bx + 104.f * s, by + 70.f * s, 15.f * s, 15.f * s};
+    g.nextRect = {bx + 140.f * s, by + 70.f * s, 15.f * s, 15.f * s};
     if (g.recipes.size() > 1) {
-        ctx.fillRectangle(
-            RectangleArea{g.prevRect.x, g.prevRect.right(), g.prevRect.y, g.prevRect.bottom()},
-            c(0.20f, 0.20f, 0.20f, 0.95f),
-            0.95f
-        );
-        ctx.fillRectangle(
-            RectangleArea{g.nextRect.x, g.nextRect.right(), g.nextRect.y, g.nextRect.bottom()},
-            c(0.20f, 0.20f, 0.20f, 0.95f),
-            0.95f
-        );
-        drawText(ctx, "<", g.prevRect.x + 9.f, g.prevRect.y + 4.f, 1.2f, c(1.f, 1.f, 1.f, 1.f));
-        drawText(ctx, ">", g.nextRect.x + 9.f, g.nextRect.y + 4.f, 1.2f, c(1.f, 1.f, 1.f, 1.f));
+        drawText(ctx, "<", g.prevRect.x + 4.f * s, g.prevRect.y + 2.f * s, 0.9f * s, kTextColor());
+        drawText(ctx, ">", g.nextRect.x + 4.f * s, g.nextRect.y + 2.f * s, 0.9f * s, kTextColor());
     }
 
     // ---- 状态 / 配方信息 ----
     std::string status;
     if (g.inputType.empty()) {
-        status = "把物品放入输入槽";
+        status = tr("uncrafting.ui.empty_hint");
     } else if (g.recipes.empty()) {
-        status = "该物品没有可拆解的配方";
+        status = tr("uncrafting.ui.no_recipe");
     } else {
         auto const& rec = g.recipes[static_cast<std::size_t>(g.page)];
         int times = g.inputCount / rec.resultCount;
         if (times <= 0) {
-            status = "配方 " + std::to_string(g.page + 1) + "/" + std::to_string(g.recipes.size())
-                   + " · 需要 " + std::to_string(rec.resultCount) + " 个才能拆解（当前 " + std::to_string(g.inputCount) + " 个）";
+            status = trf("uncrafting.ui.need_more", g.page + 1, static_cast<int>(g.recipes.size()), rec.resultCount, g.inputCount);
         } else {
-            status = "配方 " + std::to_string(g.page + 1) + "/" + std::to_string(g.recipes.size())
-                   + " · 可拆解 " + std::to_string(times) + " 次";
+            status = trf("uncrafting.ui.can_uncraft", g.page + 1, static_cast<int>(g.recipes.size()), times, 0);
         }
     }
-    drawText(ctx, status, gx, oy + topH + 14.f + btnH + 8.f, 1.f, c(0.9f, 0.9f, 0.9f, 1.f));
-
-    // ---- 玩家背包 36 格（与整体左缘对齐）----
-    float const iy = oy + topH + 14.f + btnH + 8.f + 14.f + 4.f;
-    for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
-        int col = slot % 9;
-        int row = slot / 9;
-        g.invRects[slot] = {ox + static_cast<float>(col) * cell, iy + static_cast<float>(row) * cell, cell, cell};
-    }
-    ctx.flushImages(c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
+    drawText(ctx, status, bx + 8.f * s, by + 71.f * s, 0.6f * s, kTextColor());
 
     // ---- 排队 item 图标 ----
     if (!g.inputType.empty()) {
-        queueItem(g.inputType, g.inputRect.x + 2.f, g.inputRect.y + 2.f, 1.f);
+        queueItem(g.inputType, g.inputRect.x, g.inputRect.y, 1.5f * s);
     }
     if (g.page >= 0 && g.page < static_cast<int>(g.recipes.size())) {
         auto const& rec = g.recipes[static_cast<std::size_t>(g.page)];
         for (int i = 0; i < kOutputSlots; ++i) {
             auto const& ing = rec.grid[static_cast<std::size_t>(i)];
             if (ing.typeName.empty()) continue;
-            Rect const& r = g.outputRects[i];
-            queueItem(ing.typeName, r.x + 2.f, r.y + 2.f, 1.f);
+            queueItem(ing.typeName, g.outputRects[i].x, g.outputRects[i].y, s);
         }
     }
     for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
         if (g.invStacks[slot].empty()) continue;
-        queueItem(g.invStacks[slot], g.invRects[slot].x + 2.f, g.invRects[slot].y + 2.f, 1.f);
+        queueItem(g.invStacks[slot], g.invRects[slot].x, g.invRects[slot].y, s);
     }
     flushItems(ctx);
 
     // ---- 数量文字 ----
     if (!g.inputType.empty() && g.inputCount > 1) {
-        drawText(ctx, std::to_string(g.inputCount), g.inputRect.x + g.inputRect.w - 8.f, g.inputRect.y + g.inputRect.h - 10.f, 1.f, c(1.f, 1.f, 1.f, 1.f));
+        drawText(ctx, std::to_string(g.inputCount), g.inputRect.x + g.inputRect.w - 8.f * s, g.inputRect.y + g.inputRect.h - 11.f * s, 0.6f * s, kTextColor());
     }
     if (g.page >= 0 && g.page < static_cast<int>(g.recipes.size())) {
         auto const& rec = g.recipes[static_cast<std::size_t>(g.page)];
@@ -371,13 +366,13 @@ void render(MinecraftUIRenderContext& ctx) {
             auto const& ing = rec.grid[static_cast<std::size_t>(i)];
             if (ing.typeName.empty() || ing.count <= 1) continue;
             Rect const& r = g.outputRects[i];
-            drawText(ctx, std::to_string(ing.count), r.x + r.w - 8.f, r.y + r.h - 10.f, 1.f, c(1.f, 1.f, 1.f, 1.f));
+            drawText(ctx, std::to_string(ing.count), r.x + r.w - 8.f * s, r.y + r.h - 11.f * s, 0.6f * s, kTextColor());
         }
     }
     for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
         if (g.invCounts[slot] <= 1) continue;
         Rect const& r = g.invRects[slot];
-        drawText(ctx, std::to_string(g.invCounts[slot]), r.x + r.w - 8.f, r.y + r.h - 10.f, 1.f, c(1.f, 1.f, 1.f, 1.f));
+        drawText(ctx, std::to_string(g.invCounts[slot]), r.x + r.w - 8.f * s, r.y + r.h - 11.f * s, 0.6f * s, kTextColor());
     }
 
     ctx.flushText(0.f, std::nullopt);
