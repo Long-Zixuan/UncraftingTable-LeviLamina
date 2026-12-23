@@ -90,6 +90,15 @@ bool UncraftingTable::enable() {
 
     // ---------------- C++ UI render (client) ----------------
     bus.emplaceListener<ll::event::AfterUIRenderEvent>([](ll::event::AfterUIRenderEvent& ev) {
+        // 系统 UI（容器/背包/菜单等）打开时，自动关闭拆解台 UI。
+        if (screen::isOpen()) {
+            if (auto client = ll::service::getClientInstance()) {
+                if (!client->isInWorldAndNotShowingAnyMenuScreens()) {
+                    screen::requestClose();
+                    return;
+                }
+            }
+        }
         screen::render(ev.uiRenderContext());
     });
 
