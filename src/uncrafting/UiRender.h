@@ -28,6 +28,9 @@ void drawText(
     mce::Color                color
 );
 
+/// 测量一段文字在给定缩放下的宽度（用于右对齐）。
+float measureText(MinecraftUIRenderContext& ctx, std::string const& s, float scale);
+
 /// 把一格 item 图标加入待渲染队列（之后由 flushItems 统一渲染）。
 void queueItem(std::string const& typeName, float x, float y, float scale);
 

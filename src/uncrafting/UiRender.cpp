@@ -106,6 +106,11 @@ void drawText(MinecraftUIRenderContext& ctx, std::string const& s, float x, floa
     ctx.drawText(font, rect, std::string{s}, color, color.a, ::ui::TextAlignment::Left, measure, caret);
 }
 
+float measureText(MinecraftUIRenderContext& ctx, std::string const& s, float scale) {
+    auto& font = uiFont(ctx);
+    return static_cast<float>(ctx.getLineLength(font, s, scale, false));
+}
+
 void queueItem(std::string const& typeName, float x, float y, float scale) {
     ItemStack stack;
     stack.reinit(typeName, 1, 0);

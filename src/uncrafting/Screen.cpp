@@ -27,6 +27,7 @@ using uncrafting::ui::Rect;
 using uncrafting::ui::c;
 using uncrafting::ui::drawText;
 using uncrafting::ui::drawTexture;
+using uncrafting::ui::measureText;
 using uncrafting::ui::queueItem;
 using uncrafting::ui::flushItems;
 
@@ -358,23 +359,26 @@ void render(MinecraftUIRenderContext& ctx) {
     }
     flushItems(ctx);
 
-    // ---- 数量文字 ----
+    // ---- 数量文字（右下角、右对齐、白色）----
+    auto drawCount = [&](std::string const& n, Rect const& r) {
+        float const sc = 0.8f * s;
+        float const tw = measureText(ctx, n, sc);
+        drawText(ctx, n, r.right() - tw - 2.f * s, r.bottom() - 9.f * s, sc, kCountColor());
+    };
     if (!g.inputType.empty() && g.inputCount > 1) {
-        drawText(ctx, std::to_string(g.inputCount), g.inputRect.x + g.inputRect.w - 10.f * s, g.inputRect.y + g.inputRect.h - 9.f * s, 0.8f * s, kCountColor());
+        drawCount(std::to_string(g.inputCount), g.inputRect);
     }
     if (g.page >= 0 && g.page < static_cast<int>(g.recipes.size())) {
         auto const& rec = g.recipes[static_cast<std::size_t>(g.page)];
         for (int i = 0; i < kOutputSlots; ++i) {
             auto const& ing = rec.grid[static_cast<std::size_t>(i)];
             if (ing.typeName.empty() || ing.count <= 1) continue;
-            Rect const& r = g.outputRects[i];
-            drawText(ctx, std::to_string(ing.count), r.x + r.w - 10.f * s, r.y + r.h - 9.f * s, 0.8f * s, kCountColor());
+            drawCount(std::to_string(ing.count), g.outputRects[i]);
         }
     }
     for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
         if (g.invCounts[slot] <= 1) continue;
-        Rect const& r = g.invRects[slot];
-        drawText(ctx, std::to_string(g.invCounts[slot]), r.x + r.w - 10.f * s, r.y + r.h - 9.f * s, 0.8f * s, kCountColor());
+        drawCount(std::to_string(g.invCounts[slot]), g.invRects[slot]);
     }
 
     ctx.flushText(0.f, std::nullopt);
