@@ -153,8 +153,10 @@ bool UncraftingTable::enable() {
                 return;
             }
             // UI 已经开着：不重复 open（open() 会清空输入槽，重入会丢物品）。
-            if (screen::isOpen()) {
-                return;
+            if (screen::isOpen()) 
+            {
+                event.cancel();
+                return;                
             }
             event.cancel();
             screen::open(player);
