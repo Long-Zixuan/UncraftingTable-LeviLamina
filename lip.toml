@@ -5,10 +5,24 @@ version = "1.1.0"
 [info]
 name = "Uncrafting Table"
 description = "Uncrafting Table for Bedrock Edition (LeviLamina)."
-tags = ["UncraftingTable", "storage", "client"]
+tags = ["UncraftingTable", "storage", "crafting"]
 logo = "https://raw.githubusercontent.com/Long-Zixuan/UncraftingTable-LeviLamina/main/icon.png"
 
-# 客户端模组：由 LeviLauncher 装到实例的 mods/ 目录
+# 拆解台需要两端模组：服务端（BDS/本地世界集成服务端）负责权威会话，客户端负责显示界面。
+# 每个平台一个条目；lip / LeviLauncher 会按安装端选择 server 或 client 条目。
+
+[[variants.""]]
+side = "server"
+platform = "win-x64"
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.*"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/UncraftingTable-server-windows-x64.zip"]
+place = [{ src = "UncraftingTable/", dest = "mods/UncraftingTable/" }]
+
 [[variants.""]]
 side = "client"
 platform = "win-x64"
@@ -19,4 +33,4 @@ platform = "win-x64"
 [[variants."".assets]]
 type = "zip"
 urls = ["https://{{id}}/releases/download/v{{version}}/UncraftingTable-client-windows-x64.zip"]
-place = [{ src = "projecte/", dest = "mods/projecte/" }]
+place = [{ src = "UncraftingTable/", dest = "mods/UncraftingTable/" }]

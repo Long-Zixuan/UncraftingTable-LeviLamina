@@ -1,3 +1,5 @@
+#ifdef UT_CLIENT
+
 #include "uncrafting/UiRender.h"
 
 #include "mc/client/game/IClientInstance.h"
@@ -210,3 +212,5 @@ void drawTexture(MinecraftUIRenderContext& ctx, std::string const& path, Rect co
 }
 
 } // namespace uncrafting::ui
+
+#endif // UT_CLIENT

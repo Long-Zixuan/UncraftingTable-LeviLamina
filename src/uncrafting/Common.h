@@ -23,4 +23,7 @@ inline constexpr int kOutputSlots = 9;
 // 玩家背包槽数量（主背包 + 快捷栏）。
 inline constexpr int kPlayerInventorySlots = 36;
 
+// 客户端-服务端 companion 协议版本。任何不兼容改动（数据包或屏幕模型结构）都要 +1。
+inline constexpr int kProtocolVersion = 1;
+
 } // namespace uncrafting

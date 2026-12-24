@@ -14,13 +14,14 @@ option_end()
 add_requires("levilamina 26.60.13", {configs = {target_type = get_config("target_type")}})
 
 add_requires("levibuildscript")
+add_requires("nlohmann_json v3.12.0")
 
 if not has_config("vs_runtime") then
     set_runtimes("MD")
 end
 
 target("UncraftingTable")
-    set_version("1.0.0")
+    set_version("1.1.0")
     add_rules("@levibuildscript/linkrule")
     add_rules("@levibuildscript/modpacker")
     if is_plat("windows") then
@@ -42,10 +43,15 @@ target("UncraftingTable")
         )
         set_toolchains("clang-cl")
     end
-    add_packages("levilamina")
+    add_packages("levilamina", "nlohmann_json")
     set_kind("shared")
     set_languages("c++20")
     set_symbols("debug")
+    if is_config("target_type", "client") then
+        add_defines("UT_CLIENT=1")
+    else
+        add_defines("UT_SERVER=1")
+    end
     add_headerfiles("src/**.h")
     add_files("src/**.cpp")
     add_files("version.rc")

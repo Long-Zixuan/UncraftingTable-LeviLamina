@@ -1,0 +1,371 @@
+#include "uncrafting/Server.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/player/PlayerDisconnectEvent.h"
+#include "ll/api/event/player/PlayerInteractBlockEvent.h"
+#include "ll/api/event/world/ServerLevelTickEvent.h"
+#include "ll/api/mod/NativeMod.h"
+#include "ll/api/service/Bedrock.h"
+
+#include "mc/common/SubClientId.h"
+#include "mc/network/NetEventCallback.h"
+#include "mc/network/NetworkIdentifier.h"
+#include "mc/network/ServerNetworkHandler.h"
+#include "mc/world/actor/player/Inventory.h"
+#include "mc/world/actor/player/Player.h"
+#include "mc/world/item/ItemStack.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/Level.h"
+#include "mc/world/level/dimension/Dimension.h"
+
+#include "uncrafting/Common.h"
+#include "uncrafting/Packets.h"
+#include "uncrafting/RecipeLookup.h"
+#include "uncrafting/ScreenModel.h"
+
+namespace uncrafting::server {
+
+namespace {
+
+ll::io::Logger& log() {
+    static auto* logger = [] {
+        auto mod = ll::mod::NativeMod::current();
+        return mod ? &mod->getLogger() : nullptr;
+    }();
+    return *logger;
+}
+
+std::string modVersion() {
+    auto mod = ll::mod::NativeMod::current();
+    if (!mod) return "0.0.0";
+    auto const& v = mod->getManifest().version;
+    return v ? v->to_string() : "0.0.0";
+}
+
+std::int64_t keyOf(Player const& p) { return p.getOrCreateUniqueID().rawID; }
+
+Player* findPlayer(std::int64_t key) {
+    auto level = ll::service::getLevel();
+    if (!level) return nullptr;
+    ActorUniqueID id;
+    id.rawID = key;
+    return level->getPlayer(id);
+}
+
+// ---- companion 握手状态（服务端线程）----
+std::unordered_map<std::int64_t, bool> gCompanions;
+
+bool hasCompanion(Player const& p) { return gCompanions.contains(keyOf(p)); }
+
+void setCompanion(Player const& p, bool on) {
+    if (on) gCompanions[keyOf(p)] = true;
+    else gCompanions.erase(keyOf(p));
+}
+
+/// 数据包真正到达本进程服务端时才返回对应玩家；否则返回 nullptr（客户端必须忽略）。
+Player* senderOf(NetworkIdentifier const& source, NetEventCallback& callback, SubClientId subId) {
+    auto handler = ll::service::getServerNetworkHandler();
+    if (!handler) return nullptr;
+    if (static_cast<NetEventCallback*>(handler.as_ptr()) != &callback) return nullptr;
+    return handler->$_getServerPlayer(source, subId);
+}
+
+/// 只把 companion 数据包发给宣告过客户端的玩家。
+template <class P>
+void send(Player& player, P const& packet) {
+    if (!hasCompanion(player)) return;
+    packet.sendTo(player);
+}
+
+// ---- 每个玩家的拆解台会话（服务端权威）----
+
+struct Session {
+    std::int64_t     key = 0;
+    std::uint32_t    sessionId = 0;
+    std::string      inputType;
+    int              inputCount = 0;
+    std::vector<UncraftRecipe> recipes;
+    std::array<screen::Slot, kPlayerInventorySlots> inventory;
+    std::string      lastJson; ///< 上次下发的模型 JSON，用于去重
+};
+
+std::unordered_map<std::int64_t, Session> gSessions;
+std::uint32_t                             gNextSessionId = 1;
+
+void rebuildSnapshot(Session& s, Player& p) {
+    auto& inv = p.getInventory();
+    for (int i = 0; i < kPlayerInventorySlots; ++i) {
+        auto const& st = inv.getItem(i);
+        s.inventory[static_cast<std::size_t>(i)] =
+            st.isNull() ? screen::Slot{} : screen::Slot{st.getTypeName(), static_cast<int>(st.mCount)};
+    }
+}
+
+void recomputeRecipes(Session& s) {
+    if (s.inputType.empty()) {
+        s.recipes.clear();
+        return;
+    }
+    s.recipes = findUncraftRecipes(s.inputType);
+}
+
+screen::Model buildModel(Session const& s) {
+    screen::Model m;
+    m.session    = s.sessionId;
+    m.inputType  = s.inputType;
+    m.inputCount = s.inputCount;
+    m.inventory  = s.inventory;
+    for (auto const& rec : s.recipes) {
+        screen::RecipeView r;
+        r.id          = rec.recipeId;
+        r.resultCount = rec.resultCount;
+        for (int i = 0; i < 9; ++i) {
+            r.grid[static_cast<std::size_t>(i)] = screen::Slot{rec.grid[static_cast<std::size_t>(i)].typeName,
+                                                               rec.grid[static_cast<std::size_t>(i)].count};
+        }
+        m.recipes.push_back(std::move(r));
+    }
+    return m;
+}
+
+void pushUpdate(Session& s, Player& p, bool open) {
+    auto  model = buildModel(s);
+    auto  json  = model.toJson();
+    auto  dump  = json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (dump == s.lastJson) return;
+    s.lastJson = dump;
+    if (open) send(p, net::ScreenOpenPacket{std::move(json)});
+    else send(p, net::ScreenUpdatePacket{std::move(json)});
+}
+
+void addStack(Player& p, std::string const& typeName, int count) {
+    if (count <= 0 || typeName.empty()) return;
+    ItemStack stack;
+    stack.reinit(typeName, count, 0);
+    auto& inv = p.getInventory();
+    if (!inv.add(stack)) p.drop(stack, false);
+}
+
+void returnInputToInventory(Session& s, Player& p) {
+    if (s.inputType.empty() || s.inputCount <= 0) return;
+    addStack(p, s.inputType, s.inputCount);
+    s.inputType.clear();
+    s.inputCount = 0;
+}
+
+void doPutInput(Session& s, Player& p, int slot) {
+    if (slot < 0 || slot >= kPlayerInventorySlots) return;
+    auto& inv = p.getInventory();
+    auto const& st = inv.getItem(slot);
+    if (st.isNull()) return;
+
+    std::string type  = st.getTypeName();
+    int         count = static_cast<int>(st.mCount);
+
+    if (s.inputType.empty()) {
+        inv.setItem(slot, ItemStack{});
+        s.inputType  = std::move(type);
+        s.inputCount = count;
+    } else {
+        ItemStack old;
+        old.reinit(s.inputType, s.inputCount, 0);
+        inv.setItem(slot, old);
+        s.inputType  = std::move(type);
+        s.inputCount = count;
+    }
+    p.sendInventory(false);
+    recomputeRecipes(s);
+}
+
+void doTakeInput(Session& s, Player& p) {
+    returnInputToInventory(s, p);
+    p.sendInventory(false);
+    recomputeRecipes(s);
+}
+
+void doTakeOutput(Session& s, Player& p, std::string const& recipeId) {
+    auto it = std::find_if(s.recipes.begin(), s.recipes.end(), [&](UncraftRecipe const& r) {
+        return r.recipeId == recipeId;
+    });
+    if (it == s.recipes.end()) return;
+    auto const& rec = *it;
+
+    if (s.inputCount < rec.resultCount) return;
+
+    s.inputCount -= rec.resultCount;
+    if (s.inputCount <= 0) {
+        s.inputType.clear();
+        s.inputCount = 0;
+    }
+
+    for (auto const& ing : rec.grid) {
+        if (ing.typeName.empty()) continue;
+        addStack(p, ing.typeName, ing.count);
+    }
+
+    p.sendInventory(false);
+    recomputeRecipes(s);
+}
+
+void handleAction(Player& player, nlohmann::json const& body) {
+    auto it = gSessions.find(keyOf(player));
+    if (it == gSessions.end()) return;
+    Session& s = it->second;
+
+    std::string action = body.value("action", std::string{});
+    if (action == "put") {
+        doPutInput(s, player, body.value("slot", -1));
+    } else if (action == "take_input") {
+        doTakeInput(s, player);
+    } else if (action == "take_output") {
+        doTakeOutput(s, player, body.value("recipe", std::string{}));
+    } else if (action == "close") {
+        returnInputToInventory(s, player);
+        player.sendInventory(false);
+        send(player, net::ScreenClosePacket{nlohmann::json{{"session", s.sessionId}}});
+        gSessions.erase(it);
+        return;
+    } else {
+        return;
+    }
+
+    rebuildSnapshot(s, player);
+    pushUpdate(s, player, false);
+}
+
+// ---- 数据包处理器 ----
+
+class HelloHandler : public ll::network::PacketHandlerBase<HelloHandler, net::HelloPacket> {
+public:
+    void handlePacket(
+        NetworkIdentifier const&   source,
+        NetEventCallback&          callback,
+        ll::network::PacketSide,
+        net::HelloPacket const&    packet
+    ) const {
+        auto* player = senderOf(source, callback, packet.mSenderSubId);
+        if (!player) return;
+        if (!packet.valid()) {
+            net::WelcomePacket reply{nlohmann::json{{"version", modVersion()}, {"incompatible", true}}};
+            reply.sendTo(*player);
+            return;
+        }
+        bool fresh = !hasCompanion(*player);
+        setCompanion(*player, true);
+        if (fresh) log().info("uncrafting: {} uses the client mod (companion on)", player->getRealName());
+        net::WelcomePacket reply{nlohmann::json{{"version", modVersion()}}};
+        reply.sendTo(*player);
+    }
+};
+
+class ScreenActionHandler : public ll::network::PacketHandlerBase<ScreenActionHandler, net::ScreenActionPacket> {
+public:
+    void handlePacket(
+        NetworkIdentifier const&   source,
+        NetEventCallback&          callback,
+        ll::network::PacketSide,
+        net::ScreenActionPacket const& packet
+    ) const {
+        auto* player = senderOf(source, callback, packet.mSenderSubId);
+        if (!player || !packet.valid() || !hasCompanion(*player)) return;
+        try {
+            handleAction(*player, packet.body);
+        } catch (std::exception const& e) {
+            log().error("uncrafting: screen action failed: {}", e.what());
+        }
+    }
+};
+
+// ---- 打开 / 关闭 / 每 tick ----
+
+void open(Player& player) {
+    std::int64_t key = keyOf(player);
+    Session      s;
+    s.key       = key;
+    s.sessionId = gNextSessionId++;
+    recomputeRecipes(s);
+    rebuildSnapshot(s, player);
+    // 清空 lastJson，确保首次一定下发。
+    s.lastJson.clear();
+    auto& stored = gSessions[key] = std::move(s);
+    pushUpdate(stored, player, true);
+}
+
+void closeFor(Player& player) {
+    gSessions.erase(keyOf(player));
+}
+
+void closeAll() {
+    gSessions.clear();
+}
+
+void tick() {
+    if (gSessions.empty()) return;
+    std::vector<std::int64_t> gone;
+    for (auto& [key, s] : gSessions) {
+        auto* player = findPlayer(key);
+        if (!player) {
+            gone.push_back(key);
+            continue;
+        }
+        rebuildSnapshot(s, *player);
+        pushUpdate(s, *player, false);
+    }
+    for (auto key : gone) gSessions.erase(key);
+}
+
+// ---- 模块安装 ----
+
+std::vector<ll::event::ListenerPtr> gListeners;
+
+} // namespace
+
+void install() {
+    auto& bus = ll::event::EventBus::getInstance();
+
+    gListeners.push_back(bus.emplaceListener<ll::event::player::PlayerInteractBlockEvent>(
+        [](ll::event::player::PlayerInteractBlockEvent& event) {
+            Player& player = event.self();
+            if (!hasCompanion(player)) return; // 无客户端模组：不拦截，走原版交互
+            auto& src = player.getDimension().getBlockSourceFromMainChunkSource();
+            auto const& blk = src.getBlock(event.blockPos());
+            if (blk.getTypeName() != kTableBlock) return;
+            if (player.isSneaking()) return; // 潜行右键：交给原版（例如手持方块放置）
+            if (gSessions.contains(keyOf(player))) { // 已打开：拦截右键，避免重复 open
+                event.cancel();
+                return;
+            }
+            event.cancel();
+            open(player);
+        }
+    ));
+
+    gListeners.push_back(bus.emplaceListener<ll::event::player::PlayerDisconnectEvent>(
+        [](ll::event::player::PlayerDisconnectEvent& event) {
+            setCompanion(event.self(), false);
+            closeFor(event.self());
+        }
+    ));
+
+    gListeners.push_back(bus.emplaceListener<ll::event::world::ServerLevelTickEvent>(
+        [](ll::event::world::ServerLevelTickEvent&) { tick(); }
+    ));
+}
+
+void uninstall() {
+    auto& bus = ll::event::EventBus::getInstance();
+    for (auto& l : gListeners) bus.removeListener(l);
+    gListeners.clear();
+    gCompanions.clear();
+    closeAll();
+}
+
+} // namespace uncrafting::server
