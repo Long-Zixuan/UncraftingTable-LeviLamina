@@ -3,6 +3,7 @@
 #include "uncrafting/Client.h"
 
 #include <algorithm>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,8 +38,10 @@
 #include "uncrafting/UiRender.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #pragma comment(lib, "user32")
+#pragma comment(lib, "shell32")
 
 namespace uncrafting::client {
 
@@ -113,6 +116,12 @@ void setPlayerInputLock(bool locked) {
 inline mce::Color kTextColor() { return uncrafting::ui::c(0.298f, 0.298f, 0.298f, 1.f); }
 inline mce::Color kCountColor() { return uncrafting::ui::c(1.f, 1.f, 1.f, 1.f); }
 
+// 4 月 4 日彩蛋按钮：打开两个网页（和参考项目 Sophisticated Backpacks 的彩蛋一致）。
+void openCakeLinks() {
+    ShellExecuteW(nullptr, L"open", L"https://www.loongly.me/html/clock.html", nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", L"https://www.loongly.me/html/lain.html", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 // ---- 客户端状态（客户端线程）----
 struct State {
     bool                       ready        = false;
@@ -128,6 +137,9 @@ struct State {
     Rect nextRect;
     Rect outputRects[kOutputSlots];
     Rect invRects[kPlayerInventorySlots];
+
+    // 4 月 4 日彩蛋按钮（仅当天可见，render 时填充）。
+    Rect cakeRect;
 };
 
 State gState;
@@ -275,6 +287,40 @@ void render(MinecraftUIRenderContext& ctx) {
     }
     uncrafting::ui::drawText(ctx, status, bx + 8.f * s, by + 71.f * s, 0.6f * s, kTextColor());
 
+    // ---- 4 月 4 日彩蛋按钮（UI 右下角）：蛋糕 item 图标 + 数字（年份 - 2004） ----
+    {
+        bool cakeVisible = false;
+        int  cakeAge     = 0;
+        std::time_t const now = std::time(nullptr);
+        std::tm           tm{};
+        if (localtime_s(&tm, &now) == 0 && tm.tm_mon == 3 && tm.tm_mday == 4) {
+            cakeVisible = true;
+            cakeAge     = (tm.tm_year + 1900) - 2004;
+        }
+        gState.cakeRect = {};
+        if (cakeVisible) {
+            std::string const cakeText = "：" + std::to_string(cakeAge);
+            float const textScale = 0.8f * s;
+            float const textW     = uncrafting::ui::measureText(ctx, cakeText, textScale);
+            float const iconSize  = 16.f * s;
+            float const pad       = 3.f * s;
+            float const w         = pad * 2.f + iconSize + textW;
+            float const h         = 16.f * s;
+            float const x         = bx + bw + 4.f * s; // 面板右下角外侧
+            float const y         = by + bh - h;
+
+            gState.cakeRect = {x, y, w, h};
+
+            // 按钮底色 + 内层浅色
+            ctx.fillRectangle(RectangleArea{x, x + w, y, y + h}, uncrafting::ui::c(0.35f, 0.35f, 0.35f, 1.f), 1.f);
+            ctx.fillRectangle(RectangleArea{x + 1.f * s, x + w - 1.f * s, y + 1.f * s, y + h - 1.f * s}, uncrafting::ui::c(0.62f, 0.62f, 0.62f, 1.f), 1.f);
+            ctx.flushImages(uncrafting::ui::c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
+
+            uncrafting::ui::queueItem("minecraft:cake", x + pad, y + (h - iconSize) / 2.f, s);
+            uncrafting::ui::drawText(ctx, cakeText, x + pad + iconSize, y + (h - 9.f * textScale) / 2.f, textScale, kCountColor());
+        }
+    }
+
     if (!m.inputType.empty()) {
         uncrafting::ui::queueItem(m.inputType, gState.inputRect.x, gState.inputRect.y, 1.5f * s);
     }
@@ -322,6 +368,12 @@ void onMouseDown(float x, float y, bool shift) {
     (void)shift;
     if (!gState.model) return;
     screen::Model const& m = *gState.model;
+
+    // 4 月 4 日彩蛋按钮（仅当天 cakeRect 非空）。
+    if (gState.cakeRect.contains(x, y)) {
+        openCakeLinks();
+        return;
+    }
 
     if (m.recipes.size() > 1) {
         if (gState.prevRect.contains(x, y)) {
