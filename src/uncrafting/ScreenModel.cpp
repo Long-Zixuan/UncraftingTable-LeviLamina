@@ -57,6 +57,7 @@ nlohmann::json Model::toJson() const {
         {"inputCount", inputCount},
         {"recipes", std::move(recipesJson)},
         {"inventory", slotsToJson(inventory)},
+        {"cursor", slotToJson(cursor)},
     };
 }
 
@@ -70,6 +71,7 @@ Model Model::fromJson(nlohmann::json const& j) {
         for (auto const& r : *it) m.recipes.push_back(RecipeView::fromJson(r));
     }
     if (auto it = j.find("inventory"); it != j.end()) slotsFromJson(*it, m.inventory);
+    if (auto it = j.find("cursor"); it != j.end()) m.cursor = slotFromJson(*it);
     return m;
 }
 

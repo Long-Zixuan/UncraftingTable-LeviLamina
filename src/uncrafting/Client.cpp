@@ -131,6 +131,12 @@ struct State {
     std::optional<screen::Model> model;
     int                        page = 0;
 
+    // 鼠标光标（GUI 坐标）与右键拖拽状态。
+    float mouseX = 0.f;
+    float mouseY = 0.f;
+    bool  rightDragging = false;
+    int   lastDragKey   = -1; // 拖拽时上次放下的槽 key（-1 = 无）
+
     // 布局矩形（render 时填充，鼠标命中用）。
     Rect inputRect;
     Rect prevRect;
@@ -182,6 +188,8 @@ void requestClose() {
     sendAction(nlohmann::json{{"action", "close"}});
     gState.model.reset();
     gState.page = 0;
+    gState.rightDragging = false;
+    gState.lastDragKey   = -1;
 }
 
 // ---- 渲染 ----
@@ -250,12 +258,22 @@ void render(MinecraftUIRenderContext& ctx) {
                                  16.f * s};
     }
     {
-        static constexpr float kRowY[4] = {83.f, 101.f, 119.f, 141.f};
+        // 玩家背包 36 格：slot 0~8 是快捷栏（最底下一行），slot 9~35 是主背包（上面三行）。
+        static constexpr float kMainY[3]  = {83.f, 101.f, 119.f};
+        static constexpr float kHotbarY   = 141.f;
         for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
-            int col = slot % 9;
-            int row = slot / 9;
+            int   col;
+            float y;
+            if (slot < 9) {
+                col = slot;
+                y   = kHotbarY;
+            } else {
+                int const idx = slot - 9;
+                col = idx % 9;
+                y   = kMainY[idx / 9];
+            }
             gState.invRects[slot] = {bx + (8.f + static_cast<float>(col) * 18.f) * s,
-                                     by + kRowY[row] * s,
+                                     by + y * s,
                                      16.f * s,
                                      16.f * s};
         }
@@ -337,6 +355,10 @@ void render(MinecraftUIRenderContext& ctx) {
         if (st.type.empty()) continue;
         uncrafting::ui::queueItem(st.type, gState.invRects[slot].x, gState.invRects[slot].y, s);
     }
+    // 鼠标手上的物品。
+    if (!m.cursor.empty()) {
+        uncrafting::ui::queueItem(m.cursor.type, gState.mouseX - 8.f * s, gState.mouseY - 8.f * s, s);
+    }
     uncrafting::ui::flushItems(ctx);
 
     auto drawCount = [&](std::string const& n, Rect const& r) {
@@ -360,8 +382,45 @@ void render(MinecraftUIRenderContext& ctx) {
         if (st.count <= 1) continue;
         drawCount(std::to_string(st.count), gState.invRects[slot]);
     }
+    if (!m.cursor.empty() && m.cursor.count > 1) {
+        float const sc = 0.8f * s;
+        float const tw = uncrafting::ui::measureText(ctx, std::to_string(m.cursor.count), sc);
+        uncrafting::ui::drawText(
+            ctx,
+            std::to_string(m.cursor.count),
+            gState.mouseX - 8.f * s + 16.f * s - tw,
+            gState.mouseY - 8.f * s + 16.f * s - 9.f * s,
+            sc,
+            kCountColor()
+        );
+    }
 
     ctx.flushText(0.f, std::nullopt);
+}
+
+// ---- 命中 / 点击 ----
+
+/// 可放物品的目标 key：0..35 = 背包槽；100 = 输入槽；-1 = 无（按钮/输出格/空白）。
+int hoverKey(float x, float y) {
+    if (gState.inputRect.contains(x, y)) return 100;
+    for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
+        if (gState.invRects[slot].contains(x, y)) return slot;
+    }
+    return -1;
+}
+
+/// 发送一次“点击”动作（左键/右键）。
+void sendClick(int key, bool right) {
+    nlohmann::json body{{"action", "click"}, {"button", right ? "right" : "left"}};
+    if (key == 100) {
+        body["area"] = "input";
+    } else if (key >= 0 && key < kPlayerInventorySlots) {
+        body["area"]  = "inv";
+        body["index"] = key;
+    } else {
+        return;
+    }
+    sendAction(std::move(body));
 }
 
 void onMouseDown(float x, float y, bool shift) {
@@ -369,12 +428,13 @@ void onMouseDown(float x, float y, bool shift) {
     if (!gState.model) return;
     screen::Model const& m = *gState.model;
 
-    // 4 月 4 日彩蛋按钮（仅当天 cakeRect 非空）。
+    // 4 月 4 日彩蛋按钮。
     if (gState.cakeRect.contains(x, y)) {
         openCakeLinks();
         return;
     }
 
+    // 翻页按钮。
     if (m.recipes.size() > 1) {
         if (gState.prevRect.contains(x, y)) {
             gState.page = (gState.page - 1 + static_cast<int>(m.recipes.size())) % static_cast<int>(m.recipes.size());
@@ -386,11 +446,7 @@ void onMouseDown(float x, float y, bool shift) {
         }
     }
 
-    if (!m.inputType.empty() && gState.inputRect.contains(x, y)) {
-        sendAction(nlohmann::json{{"action", "take_input"}});
-        return;
-    }
-
+    // 输出格：左键拆解一次。
     for (int i = 0; i < kOutputSlots; ++i) {
         if (!gState.outputRects[i].contains(x, y)) continue;
         if (gState.page >= 0 && gState.page < static_cast<int>(m.recipes.size())) {
@@ -402,11 +458,16 @@ void onMouseDown(float x, float y, bool shift) {
         return;
     }
 
-    for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
-        if (gState.invRects[slot].contains(x, y) && !m.inventory[static_cast<std::size_t>(slot)].type.empty()) {
-            sendAction(nlohmann::json{{"action", "put"}, {"slot", slot}});
-            return;
-        }
+    // 输入槽 / 背包槽：左键拿起 / 放下。
+    int const key = hoverKey(x, y);
+    if (key >= 0) {
+        sendClick(key, false);
+        return;
+    }
+
+    // 点击 UI 外：丢弃手上的物品（全部）。
+    if (!m.cursor.empty()) {
+        sendAction(nlohmann::json{{"action", "drop"}, {"count", m.cursor.count}});
     }
 }
 
@@ -440,6 +501,8 @@ public:
         if (!fromServer(cb) || !p.valid()) return;
         gState.model = screen::Model::fromJson(p.body);
         gState.page  = 0;
+        gState.rightDragging = false;
+        gState.lastDragKey   = -1;
     }
 };
 
@@ -517,23 +580,55 @@ void install() {
     }));
 
     gListeners.push_back(bus.emplaceListener<ll::event::input::MouseInputEvent>([](ll::event::input::MouseInputEvent& ev) {
-        int action = static_cast<int>(ev.actionButtonId());
-        if (action == MouseAction::ActionMove) {
-            return;
-        }
-        if (action != MouseAction::ActionLeft) return;
         if (!gState.model) return;
+        int const action = static_cast<int>(ev.actionButtonId());
+
         auto client = currentClient();
-        if (!client) return;
-        float scale = client->getGuiData()->mInvGuiScale;
+        float scale = client ? client->getGuiData()->mInvGuiScale : 1.f;
         float x     = static_cast<float>(ev.x()) * scale;
         float y     = static_cast<float>(ev.y()) * scale;
-        ev.cancel();
-        if (ev.buttonData() == MouseAction::DataDown) {
-            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            onMouseDown(x, y, shift);
-        } else {
-            onMouseUp(x, y);
+
+        if (action == MouseAction::ActionMove) {
+            gState.mouseX = x;
+            gState.mouseY = y;
+            // 右键拖拽：经过新槽位时各放一个。
+            if (gState.rightDragging) {
+                int const key = hoverKey(x, y);
+                if (key >= 0 && key != gState.lastDragKey) {
+                    gState.lastDragKey = key;
+                    sendClick(key, true);
+                }
+            }
+            return;
+        }
+
+        if (action == MouseAction::ActionLeft) {
+            if (ev.buttonData() == MouseAction::DataDown) {
+                ev.cancel();
+                bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                onMouseDown(x, y, shift);
+            } else {
+                // 左键释放：不 cancel，让游戏正常处理释放，避免卡键。
+                onMouseUp(x, y);
+            }
+        } else if (action == MouseAction::ActionRight) {
+            if (ev.buttonData() == MouseAction::DataDown) {
+                ev.cancel();
+                gState.rightDragging = true;
+                int const key        = hoverKey(x, y);
+                gState.lastDragKey   = key;
+                if (key >= 0) {
+                    sendClick(key, true);
+                } else {
+                    // 右键点在空白处：丢弃一个。
+                    sendAction(nlohmann::json{{"action", "drop"}, {"count", 1}});
+                }
+            } else {
+                // 右键释放：不 cancel，让游戏正常处理释放；否则输入状态会卡在「按住」，
+                // 反复触发 PlayerInteractBlockEvent，导致 UI 关闭后又立刻被打开。
+                gState.rightDragging = false;
+                gState.lastDragKey   = -1;
+            }
         }
     }));
 }

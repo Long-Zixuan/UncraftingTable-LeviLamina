@@ -34,6 +34,7 @@ struct Model {
     int                   inputCount = 0;
     std::vector<RecipeView> recipes;
     std::array<Slot, 36>  inventory; ///< 玩家主背包 + 快捷栏，按槽下标
+    Slot                  cursor;    ///< 鼠标手上拿着的物品（服务端权威）
 
     [[nodiscard]] nlohmann::json toJson() const;
     [[nodiscard]] static Model fromJson(nlohmann::json const& j);

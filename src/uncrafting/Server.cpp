@@ -70,6 +70,11 @@ void setCompanion(Player const& p, bool on) {
     else gCompanions.erase(keyOf(p));
 }
 
+// ---- 右键交互去抖：按住右键会反复触发 PlayerInteractBlockEvent ----
+std::int64_t gTick = 0; ///< 服务端 tick 计数
+std::unordered_map<std::int64_t, std::int64_t> gInteractCooldown; ///< player key -> 上次处理 tick
+constexpr std::int64_t kInteractCooldownTicks = 10;              ///< 去抖窗口（~0.5 s）
+
 /// 数据包真正到达本进程服务端时才返回对应玩家；否则返回 nullptr（客户端必须忽略）。
 Player* senderOf(NetworkIdentifier const& source, NetEventCallback& callback, SubClientId subId) {
     auto handler = ll::service::getServerNetworkHandler();
@@ -94,6 +99,7 @@ struct Session {
     int              inputCount = 0;
     std::vector<UncraftRecipe> recipes;
     std::array<screen::Slot, kPlayerInventorySlots> inventory;
+    screen::Slot cursor; ///< 鼠标手上拿着的物品（服务端权威）
     std::string      lastJson; ///< 上次下发的模型 JSON，用于去重
 };
 
@@ -123,6 +129,7 @@ screen::Model buildModel(Session const& s) {
     m.inputType  = s.inputType;
     m.inputCount = s.inputCount;
     m.inventory  = s.inventory;
+    m.cursor     = s.cursor;
     for (auto const& rec : s.recipes) {
         screen::RecipeView r;
         r.id          = rec.recipeId;
@@ -161,34 +168,107 @@ void returnInputToInventory(Session& s, Player& p) {
     s.inputCount = 0;
 }
 
-void doPutInput(Session& s, Player& p, int slot) {
-    if (slot < 0 || slot >= kPlayerInventorySlots) return;
-    auto& inv = p.getInventory();
-    auto const& st = inv.getItem(slot);
-    if (st.isNull()) return;
+// ---- 鼠标点击：cursor 与单个槽之间做一次左键/右键交换（原版容器规则）----
 
-    std::string type  = st.getTypeName();
-    int         count = static_cast<int>(st.mCount);
-
-    if (s.inputType.empty()) {
-        inv.setItem(slot, ItemStack{});
-        s.inputType  = std::move(type);
-        s.inputCount = count;
-    } else {
-        ItemStack old;
-        old.reinit(s.inputType, s.inputCount, 0);
-        inv.setItem(slot, old);
-        s.inputType  = std::move(type);
-        s.inputCount = count;
-    }
-    p.sendInventory(false);
-    recomputeRecipes(s);
+/// 物品类型对应的最大堆叠数（拿不到就 64）。
+int maxStack(std::string const& type) {
+    ItemStack s;
+    s.reinit(type, 1, 0);
+    int m = s.isNull() ? 64 : static_cast<int>(s.getMaxStackSize());
+    return m > 0 ? m : 64;
 }
 
-void doTakeInput(Session& s, Player& p) {
-    returnInputToInventory(s, p);
-    p.sendInventory(false);
-    recomputeRecipes(s);
+/// 通用点击：cur 是手上的物品，get/set 读写目标槽（type/count）。
+template <class Get, class Set>
+void clickSlot(screen::Slot& cur, Get get, Set set, bool right) {
+    screen::Slot slot = get();
+    if (cur.empty() && slot.empty()) return;
+
+    if (!right) {
+        // 左键：整叠拿起 / 整叠放下 / 合并 / 交换
+        if (!cur.empty() && !slot.empty() && cur.type == slot.type) {
+            int const room = maxStack(slot.type) - slot.count;
+            int const move = std::min(cur.count, room);
+            if (move > 0) {
+                slot.count += move;
+                cur.count  -= move;
+            }
+        } else if (cur.empty()) {
+            cur  = slot;
+            slot = {};
+        } else if (slot.empty()) {
+            slot = cur;
+            cur  = {};
+        } else {
+            std::swap(cur, slot);
+        }
+    } else {
+        // 右键：拿起一半 / 放一个
+        if (cur.empty()) {
+            int const half = (slot.count + 1) / 2;
+            cur            = screen::Slot{slot.type, half};
+            slot.count    -= half;
+        } else if (slot.empty()) {
+            slot       = screen::Slot{cur.type, 1};
+            cur.count -= 1;
+        } else if (cur.type == slot.type && slot.count < maxStack(slot.type)) {
+            slot.count += 1;
+            cur.count  -= 1;
+        }
+        // 不同物品的槽：右键不放
+    }
+
+    if (cur.count <= 0) cur = {};
+    if (slot.count <= 0) slot = {};
+    set(slot);
+}
+
+/// 点击玩家背包槽。
+void clickInv(Session& s, Player& p, int slot, bool right) {
+    if (slot < 0 || slot >= kPlayerInventorySlots) return;
+    auto& inv = p.getInventory();
+    clickSlot(
+        s.cursor,
+        [&]() {
+            auto const& st = inv.getItem(slot);
+            return st.isNull() ? screen::Slot{} : screen::Slot{st.getTypeName(), static_cast<int>(st.mCount)};
+        },
+        [&](screen::Slot const& v) {
+            if (v.empty()) {
+                inv.setItem(slot, ItemStack{});
+            } else {
+                ItemStack st;
+                st.reinit(v.type, v.count, 0);
+                inv.setItem(slot, st);
+            }
+        },
+        right
+    );
+}
+
+/// 点击输入槽（虚拟槽）。
+void clickInput(Session& s, bool right) {
+    clickSlot(
+        s.cursor,
+        [&]() { return screen::Slot{s.inputType, s.inputCount}; },
+        [&](screen::Slot const& v) {
+            s.inputType  = v.type;
+            s.inputCount = v.count;
+        },
+        right
+    );
+}
+
+/// 点击 UI 外：丢弃手上的物品（count 个；count<=0 表示全部）。
+void dropCursor(Session& s, Player& p, int count) {
+    if (s.cursor.empty()) return;
+    int n = count > 0 ? std::min(count, s.cursor.count) : s.cursor.count;
+    if (n <= 0) return;
+    ItemStack stack;
+    stack.reinit(s.cursor.type, n, 0);
+    p.drop(stack, false);
+    s.cursor.count -= n;
+    if (s.cursor.count <= 0) s.cursor = {};
 }
 
 void doTakeOutput(Session& s, Player& p, std::string const& recipeId) {
@@ -221,15 +301,26 @@ void handleAction(Player& player, nlohmann::json const& body) {
     Session& s = it->second;
 
     std::string action = body.value("action", std::string{});
-    if (action == "put") {
-        doPutInput(s, player, body.value("slot", -1));
-    } else if (action == "take_input") {
-        doTakeInput(s, player);
+    bool const  right  = body.value("button", std::string{}) == "right";
+
+    if (action == "click") {
+        std::string const area = body.value("area", std::string{});
+        if (area == "inv") {
+            clickInv(s, player, body.value("index", -1), right);
+        } else if (area == "input") {
+            clickInput(s, right);
+            recomputeRecipes(s);
+        }
+    } else if (action == "drop") {
+        dropCursor(s, player, body.value("count", -1));
     } else if (action == "take_output") {
         doTakeOutput(s, player, body.value("recipe", std::string{}));
     } else if (action == "close") {
         returnInputToInventory(s, player);
+        if (!s.cursor.empty()) addStack(player, s.cursor.type, s.cursor.count);
+        s.cursor = {};
         player.sendInventory(false);
+        gInteractCooldown[keyOf(player)] = gTick; // 关闭后短暂去抖，防止残留的按住右键立刻重开
         send(player, net::ScreenClosePacket{nlohmann::json{{"session", s.sessionId}}});
         gSessions.erase(it);
         return;
@@ -237,6 +328,7 @@ void handleAction(Player& player, nlohmann::json const& body) {
         return;
     }
 
+    player.sendInventory(false);
     rebuildSnapshot(s, player);
     pushUpdate(s, player, false);
 }
@@ -308,6 +400,7 @@ void closeAll() {
 }
 
 void tick() {
+    ++gTick;
     if (gSessions.empty()) return;
     std::vector<std::int64_t> gone;
     for (auto& [key, s] : gSessions) {
@@ -339,11 +432,20 @@ void install() {
             auto const& blk = src.getBlock(event.blockPos());
             if (blk.getTypeName() != kTableBlock) return;
             if (player.isSneaking()) return; // 潜行右键：交给原版（例如手持方块放置）
-            if (gSessions.contains(keyOf(player))) { // 已打开：拦截右键，避免重复 open
+
+            std::int64_t const key = keyOf(player);
+            // 按住右键会反复触发此事件：去抖，避免一次右键反复 open。
+            if (auto it = gInteractCooldown.find(key); it != gInteractCooldown.end() && gTick - it->second < kInteractCooldownTicks) {
                 event.cancel();
                 return;
             }
+            if (gSessions.contains(key)) { // 已打开：拦截右键，避免重复 open
+                event.cancel();
+                gInteractCooldown[key] = gTick; // 打开期间持续刷新去抖
+                return;
+            }
             event.cancel();
+            gInteractCooldown[key] = gTick;
             open(player);
         }
     ));

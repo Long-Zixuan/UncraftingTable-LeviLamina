@@ -24,6 +24,6 @@ inline constexpr int kOutputSlots = 9;
 inline constexpr int kPlayerInventorySlots = 36;
 
 // 客户端-服务端 companion 协议版本。任何不兼容改动（数据包或屏幕模型结构）都要 +1。
-inline constexpr int kProtocolVersion = 1;
+inline constexpr int kProtocolVersion = 2;
 
 } // namespace uncrafting
