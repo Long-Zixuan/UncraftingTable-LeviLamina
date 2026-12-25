@@ -27,6 +27,7 @@
 #include "mc/world/level/dimension/Dimension.h"
 
 #include "uncrafting/Common.h"
+#include "uncrafting/DebugLog.h"
 #include "uncrafting/Packets.h"
 #include "uncrafting/RecipeLookup.h"
 #include "uncrafting/ScreenModel.h"
@@ -352,7 +353,7 @@ public:
         }
         bool fresh = !hasCompanion(*player);
         setCompanion(*player, true);
-        if (fresh) log().info("uncrafting: {} uses the client mod (companion on)", player->getRealName());
+        if (fresh) debugLog("uncrafting: {} uses the client mod (companion on)", player->getRealName());
         net::WelcomePacket reply{nlohmann::json{{"version", modVersion()}}};
         reply.sendTo(*player);
     }

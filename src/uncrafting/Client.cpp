@@ -33,6 +33,7 @@
 #include "mc/network/ServerNetworkHandler.h"
 
 #include "uncrafting/Common.h"
+#include "uncrafting/DebugLog.h"
 #include "uncrafting/Packets.h"
 #include "uncrafting/ScreenModel.h"
 #include "uncrafting/UiRender.h"
@@ -176,7 +177,7 @@ void sendHello() {
     net::HelloPacket hello{nlohmann::json{{"version", "1.1.0"}, {"features", nlohmann::json::array()}}};
     hello.sendToServer();
     ++gState.helloSent;
-    if (gState.helloSent == 1) log().info("uncrafting: hello sent to the server");
+    if (gState.helloSent == 1) debugLog("uncrafting: hello sent to the server");
 }
 
 void reset() {
@@ -490,7 +491,7 @@ public:
             gState.ready        = false;
             return;
         }
-        if (!gState.ready) log().info("uncrafting: server ready (server mod {})", p.body.value("version", std::string{}));
+        if (!gState.ready) debugLog("uncrafting: server ready (server mod {})", p.body.value("version", std::string{}));
         gState.ready = true;
     }
 };

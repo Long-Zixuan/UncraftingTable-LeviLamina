@@ -3,6 +3,13 @@
 #include <cstdint>
 #include <string_view>
 
+// ============================================================================
+//  全局调试开关：true 时 debugLog(...) 才会输出（走 mod logger 的 info 级别）。
+//  调试日志统一用 debugLog(...)；必要的日志（错误 / 警告 / 启动等）仍用 getLogger() / log()。
+//  改完需要重新编译。
+// ============================================================================
+#define IS_DEBUG false
+
 namespace uncrafting {
 
 // Bedrock 命名空间标识符（behavior pack 里定义的方块 / 物品 id）。
