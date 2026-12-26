@@ -14,6 +14,8 @@
 #include "mc/world/item/crafting/Recipes.h"
 #include "mc/world/level/Level.h"
 
+#include "uncrafting/DebugLog.h"
+
 namespace uncrafting {
 
 namespace {
@@ -44,6 +46,24 @@ std::string resolveIngredient(RecipeIngredient const& ing) {
         return true; // forEachItemUntil：返回 true 表示停止（取第一个）
     });
     return name;
+}
+
+// ---- 第三方模组个例：ProjectE 的「贤者之石」 ----
+// projecte:transmutation_table 的配方里 projecte:philosophers_stone 是催化剂
+// （ProjectE 把它当作「不消耗」的材料：合成时消耗出去会立刻还给玩家）。
+// 拆解转换桌时这份催化剂不应该被返还，否则可以白嫖贤者之石；
+// 所以按物品 id 字符串特判，把这一格从拆解结果里剔除。纯字符串匹配，不依赖 ProjectE 的代码/API。
+constexpr std::string_view kProjectETransmutationTable = "projecte:transmutation_table";
+constexpr std::string_view kProjectEPhilosophersStone  = "projecte:philosophers_stone";
+
+void patchProjectESpecial(std::string_view resultType, std::array<Ingredient, 9>& grid) {
+    if (resultType != kProjectETransmutationTable) return;
+
+    for (auto& g : grid) {
+        if (g.typeName != kProjectEPhilosophersStone) continue;
+        g = Ingredient{}; // 催化剂：拆解不返还
+        debugLog("uncrafting: {} 的配方剔除 {}", resultType, kProjectEPhilosophersStone);
+    }
 }
 
 } // namespace
@@ -85,6 +105,9 @@ std::vector<UncraftRecipe> findUncraftRecipes(std::string const& typeName) {
                 r.grid[y * 3 + x] = Ingredient{std::move(item), count};
             }
         }
+
+        // 第三方模组个例补丁（ProjectE 的贤者之石催化剂）。
+        patchProjectESpecial(resultType, r.grid);
 
         bool any = false;
         for (auto const& g : r.grid) {
