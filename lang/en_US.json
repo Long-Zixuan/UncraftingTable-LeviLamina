@@ -3,5 +3,6 @@
     "uncrafting.ui.empty_hint": "Put an item in the input slot",
     "uncrafting.ui.no_recipe": "This item has no uncrafting recipe",
     "uncrafting.ui.need_more": "Recipe {0}/{1} · needs {2} to uncraft (have {3})",
-    "uncrafting.ui.can_uncraft": "Recipe {0}/{1} · can uncraft {2} times"
+    "uncrafting.ui.can_uncraft": "Recipe {0}/{1} · can uncraft {2} times",
+    "uncrafting.ui.durability_not_full": "Durability must be full to uncraft"
 }

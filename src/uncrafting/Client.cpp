@@ -290,8 +290,12 @@ void render(MinecraftUIRenderContext& ctx) {
     }
 
     std::string status;
+    mce::Color  statusColor = kTextColor();
     if (m.inputType.empty()) {
         status = tr("uncrafting.ui.empty_hint");
+    } else if (m.inputDurabilityBlocked) {
+        status      = tr("uncrafting.ui.durability_not_full");
+        statusColor = uncrafting::ui::c(0.82f, 0.12f, 0.12f, 1.f);
     } else if (m.recipes.empty()) {
         status = tr("uncrafting.ui.no_recipe");
     } else {
@@ -304,7 +308,7 @@ void render(MinecraftUIRenderContext& ctx) {
             status = trf("uncrafting.ui.can_uncraft", gState.page + 1, static_cast<int>(m.recipes.size()), times, 0);
         }
     }
-    uncrafting::ui::drawText(ctx, status, bx + 8.f * s, by + 71.f * s, 0.6f * s, kTextColor());
+    uncrafting::ui::drawText(ctx, status, bx + 8.f * s, by + 71.f * s, 0.6f * s, statusColor);
 
     // ---- 4 月 4 日彩蛋按钮（UI 右下角）：蛋糕 item 图标 + 数字（年份 - 2004） ----
     {
@@ -341,7 +345,7 @@ void render(MinecraftUIRenderContext& ctx) {
     }
 
     if (!m.inputType.empty()) {
-        uncrafting::ui::queueItem(m.inputType, gState.inputRect.x, gState.inputRect.y, 1.5f * s);
+        uncrafting::ui::queueItem(m.inputType, gState.inputRect.x, gState.inputRect.y, 1.5f * s, m.inputDamage);
     }
     if (gState.page >= 0 && gState.page < static_cast<int>(m.recipes.size())) {
         auto const& rec = m.recipes[static_cast<std::size_t>(gState.page)];
@@ -354,11 +358,11 @@ void render(MinecraftUIRenderContext& ctx) {
     for (int slot = 0; slot < kPlayerInventorySlots; ++slot) {
         auto const& st = m.inventory[static_cast<std::size_t>(slot)];
         if (st.type.empty()) continue;
-        uncrafting::ui::queueItem(st.type, gState.invRects[slot].x, gState.invRects[slot].y, s);
+        uncrafting::ui::queueItem(st.type, gState.invRects[slot].x, gState.invRects[slot].y, s, st.damage);
     }
     // 鼠标手上的物品。
     if (!m.cursor.empty()) {
-        uncrafting::ui::queueItem(m.cursor.type, gState.mouseX - 8.f * s, gState.mouseY - 8.f * s, s);
+        uncrafting::ui::queueItem(m.cursor.type, gState.mouseX - 8.f * s, gState.mouseY - 8.f * s, s, m.cursor.damage);
     }
     uncrafting::ui::flushItems(ctx);
 

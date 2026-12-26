@@ -91,6 +91,26 @@ void send(Player& player, P const& packet) {
     packet.sendTo(player);
 }
 
+/// 用展示数据重建 ItemStack；耐久损耗值一并还原，避免拿起/放下时把损坏物品“修好”。
+ItemStack makeStack(std::string const& type, int count, int damage) {
+    ItemStack stack;
+    stack.reinit(type, count, 0);
+    if (damage > 0) stack.setDamageValue(static_cast<short>(damage));
+    return stack;
+}
+
+screen::Slot slotOf(ItemStack const& st) {
+    if (st.isNull()) return {};
+    return screen::Slot{st.getTypeName(), static_cast<int>(st.mCount), static_cast<int>(st.getDamageValue())};
+}
+
+/// 有耐久度且不是满耐久（武器、盔甲、工具等）→ 禁止拆解。
+bool isDurabilityBlocked(std::string const& type, int count, int damage) {
+    if (type.empty() || count <= 0 || damage <= 0) return false;
+    ItemStack stack = makeStack(type, count, damage);
+    return stack.isDamageableItem() && stack.isDamaged();
+}
+
 // ---- 每个玩家的拆解台会话（服务端权威）----
 
 struct Session {
@@ -98,6 +118,7 @@ struct Session {
     std::uint32_t    sessionId = 0;
     std::string      inputType;
     int              inputCount = 0;
+    int              inputDamage = 0;
     std::vector<UncraftRecipe> recipes;
     std::array<screen::Slot, kPlayerInventorySlots> inventory;
     screen::Slot cursor; ///< 鼠标手上拿着的物品（服务端权威）
@@ -110,9 +131,7 @@ std::uint32_t                             gNextSessionId = 1;
 void rebuildSnapshot(Session& s, Player& p) {
     auto& inv = p.getInventory();
     for (int i = 0; i < kPlayerInventorySlots; ++i) {
-        auto const& st = inv.getItem(i);
-        s.inventory[static_cast<std::size_t>(i)] =
-            st.isNull() ? screen::Slot{} : screen::Slot{st.getTypeName(), static_cast<int>(st.mCount)};
+        s.inventory[static_cast<std::size_t>(i)] = slotOf(inv.getItem(i));
     }
 }
 
@@ -129,6 +148,8 @@ screen::Model buildModel(Session const& s) {
     m.session    = s.sessionId;
     m.inputType  = s.inputType;
     m.inputCount = s.inputCount;
+    m.inputDamage = s.inputDamage;
+    m.inputDurabilityBlocked = isDurabilityBlocked(s.inputType, s.inputCount, s.inputDamage);
     m.inventory  = s.inventory;
     m.cursor     = s.cursor;
     for (auto const& rec : s.recipes) {
@@ -154,19 +175,23 @@ void pushUpdate(Session& s, Player& p, bool open) {
     else send(p, net::ScreenUpdatePacket{std::move(json)});
 }
 
-void addStack(Player& p, std::string const& typeName, int count) {
-    if (count <= 0 || typeName.empty()) return;
-    ItemStack stack;
-    stack.reinit(typeName, count, 0);
+void addStack(Player& p, screen::Slot const& slot) {
+    if (slot.empty()) return;
+    ItemStack stack = makeStack(slot.type, slot.count, slot.damage);
     auto& inv = p.getInventory();
     if (!inv.add(stack)) p.drop(stack, false);
 }
 
+void addStack(Player& p, std::string const& typeName, int count) {
+    addStack(p, screen::Slot{typeName, count, 0});
+}
+
 void returnInputToInventory(Session& s, Player& p) {
     if (s.inputType.empty() || s.inputCount <= 0) return;
-    addStack(p, s.inputType, s.inputCount);
+    addStack(p, screen::Slot{s.inputType, s.inputCount, s.inputDamage});
     s.inputType.clear();
     s.inputCount = 0;
+    s.inputDamage = 0;
 }
 
 // ---- 鼠标点击：cursor 与单个槽之间做一次左键/右键交换（原版容器规则）----
@@ -187,7 +212,7 @@ void clickSlot(screen::Slot& cur, Get get, Set set, bool right) {
 
     if (!right) {
         // 左键：整叠拿起 / 整叠放下 / 合并 / 交换
-        if (!cur.empty() && !slot.empty() && cur.type == slot.type) {
+        if (!cur.empty() && !slot.empty() && cur.type == slot.type && cur.damage == slot.damage) {
             int const room = maxStack(slot.type) - slot.count;
             int const move = std::min(cur.count, room);
             if (move > 0) {
@@ -207,12 +232,12 @@ void clickSlot(screen::Slot& cur, Get get, Set set, bool right) {
         // 右键：拿起一半 / 放一个
         if (cur.empty()) {
             int const half = (slot.count + 1) / 2;
-            cur            = screen::Slot{slot.type, half};
+            cur            = screen::Slot{slot.type, half, slot.damage};
             slot.count    -= half;
         } else if (slot.empty()) {
-            slot       = screen::Slot{cur.type, 1};
+            slot       = screen::Slot{cur.type, 1, cur.damage};
             cur.count -= 1;
-        } else if (cur.type == slot.type && slot.count < maxStack(slot.type)) {
+        } else if (cur.type == slot.type && cur.damage == slot.damage && slot.count < maxStack(slot.type)) {
             slot.count += 1;
             cur.count  -= 1;
         }
@@ -230,17 +255,12 @@ void clickInv(Session& s, Player& p, int slot, bool right) {
     auto& inv = p.getInventory();
     clickSlot(
         s.cursor,
-        [&]() {
-            auto const& st = inv.getItem(slot);
-            return st.isNull() ? screen::Slot{} : screen::Slot{st.getTypeName(), static_cast<int>(st.mCount)};
-        },
+        [&]() { return slotOf(inv.getItem(slot)); },
         [&](screen::Slot const& v) {
             if (v.empty()) {
                 inv.setItem(slot, ItemStack{});
             } else {
-                ItemStack st;
-                st.reinit(v.type, v.count, 0);
-                inv.setItem(slot, st);
+                inv.setItem(slot, makeStack(v.type, v.count, v.damage));
             }
         },
         right
@@ -251,10 +271,11 @@ void clickInv(Session& s, Player& p, int slot, bool right) {
 void clickInput(Session& s, bool right) {
     clickSlot(
         s.cursor,
-        [&]() { return screen::Slot{s.inputType, s.inputCount}; },
+        [&]() { return screen::Slot{s.inputType, s.inputCount, s.inputDamage}; },
         [&](screen::Slot const& v) {
             s.inputType  = v.type;
             s.inputCount = v.count;
+            s.inputDamage = v.damage;
         },
         right
     );
@@ -265,8 +286,7 @@ void dropCursor(Session& s, Player& p, int count) {
     if (s.cursor.empty()) return;
     int n = count > 0 ? std::min(count, s.cursor.count) : s.cursor.count;
     if (n <= 0) return;
-    ItemStack stack;
-    stack.reinit(s.cursor.type, n, 0);
+    ItemStack stack = makeStack(s.cursor.type, n, s.cursor.damage);
     p.drop(stack, false);
     s.cursor.count -= n;
     if (s.cursor.count <= 0) s.cursor = {};
@@ -279,12 +299,16 @@ void doTakeOutput(Session& s, Player& p, std::string const& recipeId) {
     if (it == s.recipes.end()) return;
     auto const& rec = *it;
 
+    // 武器、盔甲、工具等有耐久度的物品，耐久未满时禁止拆解。
+    if (isDurabilityBlocked(s.inputType, s.inputCount, s.inputDamage)) return;
+
     if (s.inputCount < rec.resultCount) return;
 
     s.inputCount -= rec.resultCount;
     if (s.inputCount <= 0) {
         s.inputType.clear();
         s.inputCount = 0;
+        s.inputDamage = 0;
     }
 
     for (auto const& ing : rec.grid) {
@@ -318,7 +342,7 @@ void handleAction(Player& player, nlohmann::json const& body) {
         doTakeOutput(s, player, body.value("recipe", std::string{}));
     } else if (action == "close") {
         returnInputToInventory(s, player);
-        if (!s.cursor.empty()) addStack(player, s.cursor.type, s.cursor.count);
+        if (!s.cursor.empty()) addStack(player, s.cursor);
         s.cursor = {};
         player.sendInventory(false);
         gInteractCooldown[keyOf(player)] = gTick; // 关闭后短暂去抖，防止残留的按住右键立刻重开

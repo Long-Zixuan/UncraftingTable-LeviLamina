@@ -7,7 +7,7 @@ namespace uncrafting::screen {
 namespace {
 
 nlohmann::json slotToJson(Slot const& s) {
-    return nlohmann::json{{"type", s.type}, {"count", s.count}};
+    return nlohmann::json{{"type", s.type}, {"count", s.count}, {"damage", s.damage}};
 }
 
 Slot slotFromJson(nlohmann::json const& j) {
@@ -15,6 +15,7 @@ Slot slotFromJson(nlohmann::json const& j) {
     if (j.is_object()) {
         if (auto it = j.find("type"); it != j.end() && it->is_string()) s.type = it->get<std::string>();
         if (auto it = j.find("count"); it != j.end() && it->is_number_integer()) s.count = it->get<int>();
+        if (auto it = j.find("damage"); it != j.end() && it->is_number_integer()) s.damage = it->get<int>();
     }
     return s;
 }
@@ -55,6 +56,8 @@ nlohmann::json Model::toJson() const {
         {"session", session},
         {"inputType", inputType},
         {"inputCount", inputCount},
+        {"inputDamage", inputDamage},
+        {"inputDurabilityBlocked", inputDurabilityBlocked},
         {"recipes", std::move(recipesJson)},
         {"inventory", slotsToJson(inventory)},
         {"cursor", slotToJson(cursor)},
@@ -67,6 +70,10 @@ Model Model::fromJson(nlohmann::json const& j) {
     if (auto it = j.find("session"); it != j.end() && it->is_number_integer()) m.session = it->get<std::uint32_t>();
     if (auto it = j.find("inputType"); it != j.end() && it->is_string()) m.inputType = it->get<std::string>();
     if (auto it = j.find("inputCount"); it != j.end() && it->is_number_integer()) m.inputCount = it->get<int>();
+    if (auto it = j.find("inputDamage"); it != j.end() && it->is_number_integer()) m.inputDamage = it->get<int>();
+    if (auto it = j.find("inputDurabilityBlocked"); it != j.end() && it->is_boolean()) {
+        m.inputDurabilityBlocked = it->get<bool>();
+    }
     if (auto it = j.find("recipes"); it != j.end() && it->is_array()) {
         for (auto const& r : *it) m.recipes.push_back(RecipeView::fromJson(r));
     }

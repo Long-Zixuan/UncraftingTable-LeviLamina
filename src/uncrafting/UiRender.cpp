@@ -113,9 +113,10 @@ float measureText(MinecraftUIRenderContext& ctx, std::string const& s, float sca
     return static_cast<float>(ctx.getLineLength(font, s, scale, false));
 }
 
-void queueItem(std::string const& typeName, float x, float y, float scale) {
+void queueItem(std::string const& typeName, float x, float y, float scale, int damage) {
     ItemStack stack;
     stack.reinit(typeName, 1, 0);
+    if (damage > 0) stack.setDamageValue(static_cast<short>(damage));
     if (!stack.isNull() && stack.mItem) {
         stack.mShowPickUp  = false;
         stack.mWasPickedUp = false;

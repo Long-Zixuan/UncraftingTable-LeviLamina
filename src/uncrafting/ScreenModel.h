@@ -13,6 +13,7 @@ namespace uncrafting::screen {
 struct Slot {
     std::string type; ///< 完整命名空间 id，例如 "minecraft:iron_ingot"；空 = 空槽
     int         count = 0;
+    int         damage = 0; ///< 当前耐久损耗值（0 = 满耐久；非耐久物品为 0）
 
     [[nodiscard]] bool empty() const { return type.empty() || count <= 0; }
 };
@@ -32,6 +33,8 @@ struct Model {
     std::uint32_t         session    = 0;
     std::string           inputType;
     int                   inputCount = 0;
+    int                   inputDamage = 0;            ///< 输入槽物品的当前耐久损耗值
+    bool                  inputDurabilityBlocked = false; ///< 输入槽物品耐久未满，禁止拆解
     std::vector<RecipeView> recipes;
     std::array<Slot, 36>  inventory; ///< 玩家主背包 + 快捷栏，按槽下标
     Slot                  cursor;    ///< 鼠标手上拿着的物品（服务端权威）

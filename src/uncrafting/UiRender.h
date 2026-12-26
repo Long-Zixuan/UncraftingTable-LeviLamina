@@ -31,8 +31,8 @@ void drawText(
 /// 测量一段文字在给定缩放下的宽度（用于右对齐）。
 float measureText(MinecraftUIRenderContext& ctx, std::string const& s, float scale);
 
-/// 把一格 item 图标加入待渲染队列（之后由 flushItems 统一渲染）。
-void queueItem(std::string const& typeName, float x, float y, float scale);
+/// 把一格 item 图标加入待渲染队列（之后由 flushItems 统一渲染）；damage 用于显示耐久条。
+void queueItem(std::string const& typeName, float x, float y, float scale, int damage = 0);
 
 /// 渲染并清空所有已排队的 item 图标。
 void flushItems(MinecraftUIRenderContext& ctx);
