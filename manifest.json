@@ -1,7 +1,7 @@
 {
     "name": "${modName}",
     "entry": "${modFile}",
-    "version": "2.1.2",
+    "version": "2.1.3",
     "type": "native",
     "platform": "${modPlatform}"
 }
