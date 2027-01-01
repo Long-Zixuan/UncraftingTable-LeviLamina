@@ -116,6 +116,54 @@ void setPlayerInputLock(bool locked) {
 
 inline mce::Color kTextColor() { return uncrafting::ui::c(0.298f, 0.298f, 0.298f, 1.f); }
 inline mce::Color kCountColor() { return uncrafting::ui::c(1.f, 1.f, 1.f, 1.f); }
+inline mce::Color kFestivalTitleColor() { return uncrafting::ui::c(1.f, 0.88f, 0.52f, 1.f); }
+inline mce::Color kFestivalTextColor() { return uncrafting::ui::c(1.f, 0.93f, 0.72f, 1.f); }
+inline mce::Color kFestivalWarnColor() { return uncrafting::ui::c(1.f, 0.76f, 0.26f, 1.f); }
+
+// 春节及除夕使用红金背景。每项为（除夕，正月初一）的阳历月日，按北京时间判断。
+struct SpringFestivalRange {
+    int year;
+    int eveMonth;
+    int eveDay;
+    int firstMonth;
+    int firstDay;
+};
+
+constexpr SpringFestivalRange kSpringFestivalRanges[] = {
+    {2027, 2, 5, 2, 6},
+    {2028, 1, 25, 1, 26},
+    {2029, 2, 12, 2, 13},
+    {2030, 2, 2, 2, 3},
+    {2031, 1, 22, 1, 23},
+    {2032, 2, 10, 2, 11},
+    {2033, 1, 30, 1, 31},
+    {2034, 2, 18, 2, 19},
+    {2035, 2, 7, 2, 8},
+    {2036, 1, 27, 1, 28},
+};
+
+bool isSpringFestival(std::time_t now) {
+    // gmtime 按 UTC 解释，把北京时间（UTC+8）的本地日期还原出来，不受运行设备时区影响。
+    std::time_t const shifted = now + 8 * 60 * 60;
+    std::tm           tmValue{};
+#if defined(_MSC_VER)
+    if (gmtime_s(&tmValue, &shifted) != 0) return false;
+#else
+    std::tm const* converted = std::gmtime(&shifted);
+    if (converted == nullptr) return false;
+    tmValue = *converted;
+#endif
+    int const year  = tmValue.tm_year + 1900;
+    int const month = tmValue.tm_mon + 1;
+    int const day   = tmValue.tm_mday;
+    for (auto const& range : kSpringFestivalRanges) {
+        if (range.year != year) continue;
+        bool const isEve = month == range.eveMonth && day == range.eveDay;
+        bool const isNewYear = month == range.firstMonth && day == range.firstDay;
+        return isEve || isNewYear;
+    }
+    return false;
+}
 
 // 4 月 4 日彩蛋按钮：打开两个网页（和参考项目 Sophisticated Backpacks 的彩蛋一致）。
 void openCakeLinks() {
@@ -232,6 +280,8 @@ void render(MinecraftUIRenderContext& ctx) {
     }
 
     screen::Model const& m = *gState.model;
+    std::time_t const now = std::time(nullptr);
+    bool const        springFestival = isSpringFestival(now);
 
     auto gui = ctx.mClient.getGuiData();
     auto sz  = gui->mScreenSizeData->clientUIScreenSize;
@@ -247,7 +297,11 @@ void render(MinecraftUIRenderContext& ctx) {
     ctx.fillRectangle(RectangleArea{0.f, sw, 0.f, sh}, uncrafting::ui::c(0.f, 0.f, 0.f, 0.5f), 0.5f);
     ctx.flushImages(uncrafting::ui::c(1.f, 1.f, 1.f, 1.f), 1.f, HashedString{"ui_fillColor"});
 
-    uncrafting::ui::drawTexture(ctx, "textures/ui/uncrafting_table", {bx, by, bw, bh});
+    uncrafting::ui::drawTexture(
+        ctx,
+        springFestival ? "textures/ui/uncrafting_table_spring_festival" : "textures/ui/uncrafting_table",
+        {bx, by, bw, bh}
+    );
 
     gState.inputRect = {bx + 31.f * s, by + 30.f * s, 24.f * s, 24.f * s};
     for (int i = 0; i < kOutputSlots; ++i) {
@@ -280,22 +334,23 @@ void render(MinecraftUIRenderContext& ctx) {
         }
     }
 
-    uncrafting::ui::drawText(ctx, tr("uncrafting.ui.title"), bx + 8.f * s, by + 4.f * s, 0.9f * s, kTextColor());
+    mce::Color const titleColor = springFestival ? kFestivalTitleColor() : kTextColor();
+    uncrafting::ui::drawText(ctx, tr("uncrafting.ui.title"), bx + 8.f * s, by + 4.f * s, 0.9f * s, titleColor);
 
     gState.prevRect = {bx + 104.f * s, by + 70.f * s, 15.f * s, 15.f * s};
     gState.nextRect = {bx + 140.f * s, by + 70.f * s, 15.f * s, 15.f * s};
     if (m.recipes.size() > 1) {
-        uncrafting::ui::drawText(ctx, "<", gState.prevRect.x + 4.f * s, gState.prevRect.y + 2.f * s, 0.9f * s, kTextColor());
-        uncrafting::ui::drawText(ctx, ">", gState.nextRect.x + 4.f * s, gState.nextRect.y + 2.f * s, 0.9f * s, kTextColor());
+        uncrafting::ui::drawText(ctx, "<", gState.prevRect.x + 4.f * s, gState.prevRect.y + 2.f * s, 0.9f * s, titleColor);
+        uncrafting::ui::drawText(ctx, ">", gState.nextRect.x + 4.f * s, gState.nextRect.y + 2.f * s, 0.9f * s, titleColor);
     }
 
     std::string status;
-    mce::Color  statusColor = kTextColor();
+    mce::Color  statusColor = springFestival ? kFestivalTextColor() : kTextColor();
     if (m.inputType.empty()) {
         status = tr("uncrafting.ui.empty_hint");
     } else if (m.inputDurabilityBlocked) {
         status      = tr("uncrafting.ui.durability_not_full");
-        statusColor = uncrafting::ui::c(0.82f, 0.12f, 0.12f, 1.f);
+        statusColor = springFestival ? kFestivalWarnColor() : uncrafting::ui::c(0.82f, 0.12f, 0.12f, 1.f);
     } else if (m.recipes.empty()) {
         status = tr("uncrafting.ui.no_recipe");
     } else {
@@ -314,7 +369,6 @@ void render(MinecraftUIRenderContext& ctx) {
     {
         bool cakeVisible = false;
         int  cakeAge     = 0;
-        std::time_t const now = std::time(nullptr);
         std::tm           tm{};
         if (localtime_s(&tm, &now) == 0 && tm.tm_mon == 3 && tm.tm_mday == 4) {
             cakeVisible = true;
