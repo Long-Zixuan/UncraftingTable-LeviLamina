@@ -19,7 +19,7 @@ BEGIN
             VALUE "FileDescription", "Uncrafting Table for Bedrock Edition(LeviLamina)"
             VALUE "FileVersion", "2.1.5"
             VALUE "InternalName", "UncraftingTable"
-            VALUE "LegalCopyright", "© LoongLy SoftWare 2026"
+            VALUE "LegalCopyright", "© LoongLy SoftWare 2027"
             VALUE "OriginalFilename", "UncraftingTable.dll"
             VALUE "ProductName", "UncraftingTable"
             VALUE "ProductVersion", "2.1.5"
