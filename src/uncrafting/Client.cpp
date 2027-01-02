@@ -623,7 +623,8 @@ void install() {
         int  key  = static_cast<int>(event.keyCode());
         bool down = event.isDown();
         // 无论拆解台是否打开都跟踪 Shift 的按下/松开（左右 Shift 都算）。
-        if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) {
+        // 0x10 = VK_SHIFT, 0xA0 = VK_LSHIFT, 0xA1 = VK_RSHIFT；使用裸数字避免依赖 Windows 的 VK_ 宏。
+        if (key == 0x10 || key == 0xA0 || key == 0xA1) {
             gState.shiftDown = down;
         }
         if (!gState.model) return;
