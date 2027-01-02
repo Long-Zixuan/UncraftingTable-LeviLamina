@@ -41,7 +41,6 @@
 #include <windows.h>
 #include <shellapi.h>
 
-#pragma comment(lib, "user32")
 #pragma comment(lib, "shell32")
 
 namespace uncrafting::client {
@@ -185,6 +184,7 @@ struct State {
     float mouseY = 0.f;
     bool  rightDragging = false;
     int   lastDragKey   = -1; // 拖拽时上次放下的槽 key（-1 = 无）
+    bool  shiftDown     = false; // 由 KeyInputEvent 维护，替代 GetAsyncKeyState 轮询
 
     // 布局矩形（render 时填充，鼠标命中用）。
     Rect inputRect;
@@ -620,9 +620,13 @@ void install() {
     gListeners.push_back(bus.emplaceListener<ll::event::client::ClientExitLevelEvent>([](auto&) { reset(); }));
 
     gListeners.push_back(bus.emplaceListener<ll::event::input::KeyInputEvent>([](ll::event::input::KeyInputEvent& event) {
-        if (!gState.model) return;
         int  key  = static_cast<int>(event.keyCode());
         bool down = event.isDown();
+        // 无论拆解台是否打开都跟踪 Shift 的按下/松开（左右 Shift 都算）。
+        if (key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT) {
+            gState.shiftDown = down;
+        }
+        if (!gState.model) return;
         if (!down) return;
         if (key == 0x1B) { // ESC：关闭（不打开游戏菜单）
             event.cancel();
@@ -664,8 +668,7 @@ void install() {
         if (action == MouseAction::ActionLeft) {
             if (ev.buttonData() == MouseAction::DataDown) {
                 ev.cancel();
-                bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                onMouseDown(x, y, shift);
+                onMouseDown(x, y, gState.shiftDown);
             } else {
                 // 左键释放：不 cancel，让游戏正常处理释放，避免卡键。
                 onMouseUp(x, y);
